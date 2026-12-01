@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { MIN_FREE_BYTES, PORT } from './constants.js';
@@ -453,6 +454,7 @@ export async function startServer(options = {}) {
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/quit') {
+      await readJson(req);
       res.setHeader('Connection', 'close');
       res.once('finish', () => host.quit?.());
       return sendJson(res, 200, { ok: true });
@@ -576,7 +578,15 @@ export async function startServer(options = {}) {
     clients.clear();
     library.removeAllListeners('change');
     library.removeAllListeners('progress');
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => {
+      // A phone or video player may still be reading a long response.
+      // Give replies time to finish, then disconnect any remaining clients.
+      const deadline = setTimeout(() => server.closeAllConnections(), 750);
+      server.close(() => {
+        clearTimeout(deadline);
+        resolve();
+      });
+    });
   }
 
   return { server, library, ingest, port: bound, close, publicState, broadcast };
@@ -689,7 +699,7 @@ function sendRange(req, res, file, type) {
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'private, max-age=3600',
     });
-    fs.createReadStream(file).pipe(res);
+    pipeline(fs.createReadStream(file), res, () => {});
     return;
   }
   const [startText, endText] = range.replace(/bytes=/, '').split('-');
@@ -707,7 +717,7 @@ function sendRange(req, res, file, type) {
     'Accept-Ranges': 'bytes',
     'Content-Length': end - start + 1,
   });
-  fs.createReadStream(file, { start, end }).pipe(res);
+  pipeline(fs.createReadStream(file, { start, end }), res, () => {});
 }
 
 function resolveScene(pathname) {

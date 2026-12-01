@@ -65,10 +65,12 @@ function multipart(filename, file, type) {
   return { body, boundary };
 }
 
-test('remote quit sends its acknowledgement before closing the server', async () => {
+test('remote quit acknowledges the request and closes with an active media transfer', async () => {
   let response;
   let finishedBeforeQuit;
   let shutdown;
+  let mediaRequest;
+  let deadline;
   const { dir, started } = await boot({
     trustLoopback: false,
     host: { quit() {
@@ -85,12 +87,31 @@ test('remote quit sends its acknowledgement before closing the server', async ()
     assert.equal(shutdown, undefined);
 
     const token = started.library.pair(started.library.code);
+    const media = path.join(dir, 'media', 'slow', 'media.mp4');
+    fs.mkdirSync(path.dirname(media), { recursive: true });
+    fs.closeSync(fs.openSync(media, 'w'));
+    fs.truncateSync(media, 32 * 1024 * 1024);
+    await new Promise((resolve, reject) => {
+      mediaRequest = http.get({ hostname: '127.0.0.1', port: started.port, path: '/media/slow/media.mp4',
+        headers: { Authorization: `Bearer ${token}` } }, (res) => {
+        res.on('error', () => {});
+        res.pause();
+        if (res.statusCode === 200) resolve();
+        else reject(new Error(`Media request returned ${res.statusCode}.`));
+      });
+      mediaRequest.on('error', reject);
+    });
     const acknowledgement = await call(started.port, { ...request, token });
     assert.equal(acknowledgement.status, 200);
     assert.deepEqual(acknowledgement.json, { ok: true });
     assert.equal(finishedBeforeQuit, true);
     assert.ok(shutdown);
+    await Promise.race([shutdown, new Promise((resolve, reject) => {
+      deadline = setTimeout(() => reject(new Error('The active media transfer blocked shutdown.')), 2500);
+    })]);
   } finally {
+    clearTimeout(deadline);
+    mediaRequest?.destroy();
     await (shutdown ?? started.close());
     fs.rmSync(dir, { recursive: true, force: true });
   }
