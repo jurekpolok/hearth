@@ -65,6 +65,37 @@ function multipart(filename, file, type) {
   return { body, boundary };
 }
 
+test('remote quit sends its acknowledgement before closing the server', async () => {
+  let response;
+  let finishedBeforeQuit;
+  let shutdown;
+  const { dir, started } = await boot({
+    trustLoopback: false,
+    host: { quit() {
+      finishedBeforeQuit = response.writableFinished;
+      shutdown = started.close();
+    } },
+  });
+  started.server.prependListener('request', (req, res) => {
+    if (req.url === '/api/quit') response = res;
+  });
+  try {
+    const request = { method: 'POST', path: '/api/quit', body: {} };
+    assert.equal((await call(started.port, request)).status, 401);
+    assert.equal(shutdown, undefined);
+
+    const token = started.library.pair(started.library.code);
+    const acknowledgement = await call(started.port, { ...request, token });
+    assert.equal(acknowledgement.status, 200);
+    assert.deepEqual(acknowledgement.json, { ok: true });
+    assert.equal(finishedBeforeQuit, true);
+    assert.ok(shutdown);
+  } finally {
+    await (shutdown ?? started.close());
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('loopback can queue, stream events, upload, and range a file', async () => {
   const { dir, started } = await boot();
   try {
