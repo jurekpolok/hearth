@@ -1,0 +1,83 @@
+# Hearth
+
+Hearth turns a TV connected to a computer into a shared media screen. Scan the on-screen QR code with a phone on the same local network to queue videos, music, photos, web pages, and slide decks. Use it for background music at home, a photo rotation, or scheduled playback on a shared display.
+
+- Control playback from your phone’s browser, including the queue, volume, and playback order.
+- Save reusable playlists and schedule them in daily time slots.
+- Play back saved media locally and rotate screensavers when the display is idle or playing audio.
+
+The desktop app runs on macOS, Windows, and Linux. It serves the phone controls over the local network.
+
+## Quick start
+
+With [Node.js 24](https://nodejs.org/) installed, run these commands from the repository.
+
+```bash
+npm ci
+npm start
+```
+
+Hearth opens in a window. Scan the pairing QR code with a phone on the same network. Use **Queue** to add media and **Library** to manage playlists, files, and screensavers. Use Hearth on a trusted local network and keep its port off the public internet.
+
+## Build an installer
+
+Build on the machine you are packaging for.
+
+```bash
+npm ci
+npm run dist:mac     # .dmg and .zip
+npm run dist:win     # per-user installer, opens Hearth when it finishes
+npm run dist:linux   # AppImage and .deb
+```
+
+The Mac build is unsigned. The first time you open it, use the Open button in the system warning (or right-click the app and choose Open). Opening it once adds a login item. A disk image cannot launch the app by itself.
+
+On Windows, the installer runs per user, opens Hearth when it finishes, and registers it to start at login.
+
+On Linux the `.deb` adds `/etc/xdg/autostart/hearth.desktop`, so a signed-in session starts Hearth. The AppImage writes a login entry for the user the first time it runs. The Room switch on the phone turns that personal entry on or off. The `.deb` entry stays, and a second launch exits because Hearth allows one window.
+
+`npm start` is for development. It opens a window and does not register a login item or take over the screen.
+
+## Set up a dedicated TV computer
+
+1. Sign in automatically, and leave the session unlocked on the TV.
+2. Allow Hearth on private networks. It listens on port 4737, and on the next free port up to 4757 if that one is taken.
+3. Connect the phone to the same network and scan the setup QR code, or type the address shown next to it. Hearth shows the computer’s `.local` name when it resolves on the network. Set the Wi-Fi name from the TV gear or **Room** to show it beside the QR code.
+
+The first launch prepares the video engine (yt-dlp). Tap **Add** in **Queue** or in a playlist and paste a link. A video can start from the network as soon as the link resolves. Hearth saves the best available resolution in the background and uses the file on the next play. The installer includes FFmpeg to combine separate video and audio tracks. Pictures are saved at their original size and quality. If YouTube asks for a sign-in, enter the path to a Netscape `cookies.txt` on the TV computer under **Room → Video engine**. PowerPoint needs LibreOffice on the computer. PDF, HTML, and pictures do not.
+
+Queue looping is on by default. Tap the loop icon on the item row or in **Now** to repeat that item. **Next** still moves to the next item in the queue. **Stop playback** brings up the idle screen.
+
+During audio, the TV shows the track title, artist, and elapsed and total time in the top-right corner. To use a music video as the audio track, open its actions on the phone and select **Play as audio**.
+
+**Queue → Playback** shows what is on the TV, then anything else waiting in the queue. **Add** pastes a link or chooses a saved playlist or file. Use the action menu to move an entry earlier or later, or to set how long it stays on screen. Additions leave the original playlists alone.
+
+In **Queue → Schedule**, add a start time, end time, and content for each daily slot. Times follow the TV computer’s clock. An end time earlier than the start runs into the next day. Slots can touch but cannot overlap. A slot can loop until its end, when the next slot takes over or the TV goes idle.
+
+Use **Library → Files** to upload a file or to find videos and audio Hearth has saved. **Uploaded** holds files from the phone. **Saved from links** holds what Hearth downloaded. Upload lives only on this page. Use **Add to…** on a file to put it in the queue, a playlist, or a screensaver rotation.
+
+In **Library → Playlists**, open a playlist and use **Add** to paste a link or choose a file. Choose **Screensavers** for visuals shown during audio from that playlist. Use **Library → Screensavers** for the rotation when the TV is idle. Screensaver videos play muted. Five built-in scenes play when a screensaver list is empty, and **Use** adds one to that list.
+
+If the TV computer runs out of room for saved media, **Room** reports it. Free space in **Library → Files** to resume saving copies.
+
+Open an item’s action menu to set how long it stays on screen. Set **Seconds on screen** for pictures and pages. For a page that should stay up during regular playback, select **Hold on screen**. For a deck, set **Seconds per slide** and use **Slide overrides** for individual slides. For audio and video, set **Limit in seconds** or leave the field blank to play the full item.
+
+## Keys
+
+Space pauses. Left and right seek. N and P skip. S stops playback. C opens TV settings. Up opens the queue. M mutes. Esc closes. Command-Shift-Q, or Ctrl-Shift-Q, quits.
+
+If you lose access to a phone, open the **settings gear** on the TV. **Stop playback** returns to the idle screen. **Reset pairing** signs out all paired phones and replaces the code. Scan the new QR code with your replacement phone on the same network.
+
+## Data
+
+Hearth keeps the queue, the code, and downloaded files in the app data folder: `~/Library/Application Support/Hearth` on macOS, `%APPDATA%\Hearth` on Windows, and `~/.config/Hearth` on Linux.
+
+## Develop
+
+```bash
+npm ci
+npm test
+npm start
+```
+
+yt-dlp is fetched from the official releases for personal playback of videos you have the right to save.

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: http: data:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>Hearth</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/phone.css">
+</head>
+<body>
+  <section id="pair" class="pair" hidden>
+    <h1>Enter the code on the screen</h1>
+    <form id="pair-form">
+      <div class="digits" id="digits"></div>
+      <p id="pair-error" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="app" hidden>
+    <div class="pages">
+      <section id="page-now" class="page" hidden>
+        <div id="now-backdrop" hidden></div>
+        <div id="now-empty">
+          <h1>The clock is on</h1>
+          <p class="lead">Nothing is playing.</p>
+          <button type="button" class="textish" id="go-queue">Add something</button>
+        </div>
+        <div id="now-stage" hidden>
+          <div id="art-frame">
+            <img id="art" alt="" hidden>
+            <span id="art-fallback" hidden></span>
+          </div>
+          <div class="now-copy">
+            <h1 id="hero-title"></h1>
+            <p id="hero-meta" class="meta"></p>
+          </div>
+          <div id="scrub-wrap">
+            <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Position">
+            <div class="times"><span id="elapsed">0:00</span><span id="remain"></span></div>
+          </div>
+          <div class="remote">
+            <div class="remote-side remote-left">
+              <button type="button" id="stop" aria-label="Stop">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5" fill="currentColor"/></svg>
+              </button>
+            </div>
+            <div class="remote-cluster">
+              <button type="button" id="prev" aria-label="Previous">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h2.1v14H6zm2.9 7L18 18.3V5.7z"/></svg>
+              </button>
+              <button type="button" id="toggle" aria-label="Pause">
+                <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.5 4.5h3.4v15H6.5zm7.6 0h3.4v15h-3.4z"/></svg>
+                <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true" hidden><path fill="currentColor" d="M8.2 5.1v13.8l11-6.9z"/></svg>
+              </button>
+              <button type="button" id="next" aria-label="Next">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.9 5H18v14h-2.1zM6 5.7v12.6L15.1 12z"/></svg>
+              </button>
+            </div>
+            <div class="remote-side">
+              <span id="now-repeat"></span>
+            </div>
+          </div>
+          <div class="now-tools">
+            <button type="button" id="show-clock" aria-pressed="false" aria-label="Show the clock on the TV" title="Show the clock">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M12 8v4.5l2.8 1.8"/></svg>
+            </button>
+            <div class="volume-stepper" role="group" aria-label="TV volume">
+              <button type="button" id="volume-down" aria-label="Lower volume">−</button>
+              <output id="volume" aria-label="Volume">70%</output>
+              <button type="button" id="volume-up" aria-label="Raise volume">+</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="page-queue" class="page">
+        <header class="page-head">
+          <h1>Queue</h1>
+        </header>
+        <div class="pane-picker queue-tabs" role="group" aria-label="Queue views">
+          <button type="button" id="queue-playback-tab" aria-pressed="true">Playback</button>
+          <button type="button" id="queue-schedule-tab" aria-pressed="false">Schedule</button>
+        </div>
+        <div id="queue-playback">
+          <div class="queue-add-actions">
+            <button type="button" class="icon-btn primary" id="queue-upload" aria-label="Upload" title="Upload">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 15.5V5.5M8.5 9 12 5.5 15.5 9M5 18.5h14"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="queue-add" aria-label="Add" title="Add">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 5.5v13M5.5 12h13"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="queue-save" hidden aria-label="Save as playlist" title="Save as playlist">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 7h10M4 12h8M4 17h6"/><path fill="currentColor" d="M15.2 9.8v8l5.4-4z"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="queue-play" hidden aria-label="Play queue on TV" title="Play queue on TV">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.2v13.6l11-6.8z"/></svg>
+            </button>
+          </div>
+          <section id="queue-on-tv" class="queue-section" aria-label="On TV" hidden></section>
+          <div id="queue-list"></div>
+          <div id="queue-extra"></div>
+        </div>
+        <div id="queue-schedule" hidden></div>
+      </section>
+
+      <section id="page-library" class="page" hidden>
+        <div id="library-edge" hidden></div>
+        <header class="page-head"><h1>Library</h1></header>
+        <div id="library-tabs" class="pane-picker library-tabs" role="tablist" aria-label="Library">
+          <button type="button" id="library-playlists" role="tab" aria-controls="browser" aria-selected="true" data-collection="playlists">Playlists</button>
+          <button type="button" id="library-files" role="tab" aria-controls="browser" aria-selected="false" tabindex="-1" data-collection="files">Files</button>
+          <button type="button" id="library-screensavers" role="tab" aria-controls="browser" aria-selected="false" tabindex="-1" data-collection="screensavers">Screensavers</button>
+        </div>
+        <div id="browser" role="tabpanel" aria-labelledby="library-playlists"></div>
+      </section>
+
+      <section id="page-room" class="page" hidden>
+        <header class="page-head">
+          <h1>Room</h1>
+          <p id="link" class="link"><span class="dot"></span><span id="link-label">Connecting</span></p>
+        </header>
+        <p id="disk-note" class="quiet" role="status" hidden>Not enough free space to keep new copies. Videos will play from the network until you remove something in Files.</p>
+        <div class="settings">
+          <label class="switch">Loop queue <input id="loop" type="checkbox"></label>
+          <label class="switch">Start when you sign in <input id="login" type="checkbox"></label>
+          <label class="switch">Full screen <input id="full" type="checkbox"></label>
+          <label class="switch">Fahrenheit <input id="units" type="checkbox"></label>
+        </div>
+        <div id="weather-place" class="stack">
+          <label for="place">Weather location</label>
+          <input id="place" class="field" type="search" placeholder="Search for a city" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="place-results">
+          <ul id="place-results" role="listbox" aria-label="Matching cities" hidden></ul>
+          <p id="place-status" role="status" hidden></p>
+          <button class="textish" id="place-auto" type="button">Use automatic location</button>
+        </div>
+        <label class="stack">Wi-Fi name for pairing
+          <input id="wifi-name" class="field" type="text" placeholder="Name shown beside the TV QR code" maxlength="80" autocomplete="off">
+        </label>
+        <details class="room-advanced">
+          <summary>Video engine</summary>
+          <p id="engine" class="quiet"></p>
+          <button type="button" class="pill" id="engine-retry" hidden>Retry setup</button>
+          <label class="stack">YouTube cookies file
+            <input id="cookies" class="field" type="text" placeholder="Path on the TV computer" aria-describedby="cookie-help" autocomplete="off">
+          </label>
+          <p id="cookie-help" class="quiet">Optional. Use a cookies.txt file if YouTube asks Hearth to sign in.</p>
+        </details>
+        <section class="room-actions" aria-label="Device and app">
+          <button type="button" id="forget">Disconnect this phone</button>
+          <button type="button" id="quit">Quit Hearth on the TV</button>
+        </section>
+      </section>
+    </div>
+
+    <div class="dock-wrap">
+      <div id="mini" class="mini" hidden>
+        <button type="button" id="mini-open" class="mini-open">
+          <img id="mini-art" alt="" hidden>
+          <span id="mini-ph" class="ph" hidden></span>
+          <span class="mini-copy">
+            <span id="mini-title"></span>
+            <span id="mini-sub"></span>
+          </span>
+        </button>
+        <button type="button" id="mini-toggle" aria-label="Pause">
+          <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.5 4.5h3.4v15H6.5zm7.6 0h3.4v15h-3.4z"/></svg>
+          <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true" hidden><path fill="currentColor" d="M8.2 5.1v13.8l11-6.9z"/></svg>
+        </button>
+        <span class="mini-progress" id="mini-progress" hidden><span id="mini-bar"></span></span>
+      </div>
+      <nav class="dock" aria-label="Sections">
+        <button type="button" data-tab="now">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.2 5.2v13.6l11-6.8z"/></svg>
+          <span>Now</span>
+        </button>
+        <button type="button" data-tab="queue" aria-current="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h10"/></svg>
+          <span>Queue</span>
+        </button>
+        <button type="button" data-tab="library">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M4.5 8.5 12 5l7.5 3.5L12 12z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4.5 12 12 15.5 19.5 12M4.5 15.5 12 19l7.5-3.5"/></svg>
+          <span>Library</span>
+        </button>
+        <button type="button" class="offline" data-tab="room">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 8h9M16.5 8H20M4 16h4M11.5 16H20"/><circle cx="15" cy="8" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="16" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+          <span>Room</span>
+        </button>
+      </nav>
+    </div>
+    <p id="notice" class="toast" role="status"></p>
+  </section>
+  <div id="actions-popup" popover="auto" role="group" aria-label="Actions"></div>
+  <template id="play-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></template>
+  <template id="icon-delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4.5 7h15M9.2 7V4.8h5.6V7M7.2 7l.7 12.2h8.2l.7-12.2"/></svg></template>
+  <template id="icon-queue-next"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 7h11M4 12h8M4 17h6M16 16.5V8m0 0 2.6 2.6M16 8l-2.6 2.6"/></svg></template>
+  <template id="queue-playlist-icon"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h8m3-2 5 3-5 3z"/></svg></template>
+  <dialog id="add-dialog" class="form-dialog" aria-labelledby="add-title">
+    <form id="add-form">
+      <h2 id="add-title">Add</h2>
+      <div class="add" id="add-link">
+        <label class="grow"><span class="sr">Link</span>
+          <input id="add-url" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste a link" enterkeyhint="done">
+        </label>
+        <button type="submit" id="add-submit">Add</button>
+      </div>
+      <button type="submit" class="pill" id="add-list" hidden>Add full playlist</button>
+      <p id="add-error" class="error" role="alert" hidden></p>
+      <div id="add-picks"></div>
+      <div class="dialog-actions">
+        <button class="pill" type="button" id="add-close">Close</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="upload-dialog" class="form-dialog" aria-labelledby="upload-title">
+    <form id="upload-form">
+      <h2 id="upload-title">Add to queue</h2>
+      <p class="pane-help" id="upload-help">Paste a YouTube link, or upload a file from this phone. It goes on the queue.</p>
+      <div class="add">
+        <label class="grow"><span class="sr">Link</span>
+          <input id="upload-url" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="YouTube or a page link" enterkeyhint="done">
+        </label>
+        <button type="submit" id="upload-submit">Fetch</button>
+      </div>
+      <button type="submit" class="pill" id="upload-list" hidden>Fetch full playlist</button>
+      <p id="upload-error" class="error" role="alert" hidden></p>
+      <p class="upload-or">or</p>
+      <button class="pill upload-file" type="button" id="upload-file">Upload a file</button>
+      <input id="upload-input" type="file" hidden accept=".mp4,.webm,.mov,.m4v,.mp3,.m4a,.wav,.ogg,.opus,.png,.jpg,.jpeg,.webp,.gif,.avif,.pdf,.ppt,.pptx,.html,.htm">
+      <div class="dialog-actions">
+        <button class="pill" type="button" id="upload-close">Close</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="phone-dialog" tabindex="-1" aria-labelledby="dialog-title">
+    <form id="dialog-form">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-copy"></p>
+      <label id="dialog-name-label"><span id="dialog-field-label">Item name</span> <input class="field" id="dialog-name" maxlength="80"></label>
+      <div id="dialog-destination-label" hidden><span id="dialog-select-label">Destination</span> <div id="dialog-destination" class="choice-list" role="listbox"></div></div>
+      <p id="dialog-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="pill" type="button" id="dialog-cancel">Cancel</button>
+        <button class="pill primary" type="submit" id="dialog-submit"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="schedule-dialog" class="form-dialog" tabindex="-1" aria-labelledby="schedule-title">
+    <form id="schedule-form">
+      <h2 id="schedule-title">Add time slot</h2>
+      <div class="stack">Play <div id="schedule-target" class="choice-list" role="listbox" aria-label="What to play"></div></div>
+      <div class="schedule-times">
+        <div class="stack">From <div id="schedule-start" class="time-set" aria-label="From"></div></div>
+        <div class="stack">Until <div id="schedule-end" class="time-set" aria-label="Until"></div></div>
+      </div>
+      <label class="switch schedule-loop">Loop until the slot ends <input id="schedule-loop" type="checkbox" checked></label>
+      <p class="error" id="schedule-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="pill" type="button" id="schedule-cancel">Cancel</button>
+        <button class="pill primary" type="submit">Save slot</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="/phone.js"></script>
+</body>
+</html>

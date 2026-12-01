@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dust liquid dunes</title>
+<style>
+html,body{height:100%;margin:0;overflow:hidden;background:#000}#scene{position:fixed;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(calc(max(100vw / 1920px, 100vh / 1080px)));transform-origin:center center}
+@keyframes s1{0%{transform:rotate(-5deg) translate(-90px,30px)}50%{transform:rotate(1deg) translate(20px,-40px) scale(1.02)}100%{transform:rotate(5deg) translate(90px,-10px)}}
+@keyframes s2{0%{transform:rotate(4.5deg) translate(80px,-35px)}50%{transform:rotate(-1deg) translate(-10px,30px) scale(1.03)}100%{transform:rotate(-4.5deg) translate(-80px,20px)}}
+@keyframes s3{0%{transform:translate(-110px,50px) scale(1)}50%{transform:translate(20px,-30px) rotate(1.5deg) scale(1.06)}100%{transform:translate(110px,-50px) scale(1.1)}}
+@keyframes s4{0%{transform:rotate(-3.2deg) translate(55px,50px)}50%{transform:rotate(0.5deg) translate(-20px,-10px) scale(1.02)}100%{transform:rotate(3.2deg) translate(-55px,-50px)}}
+@keyframes glow{0%{transform:translate(0,0) scale(1)}50%{transform:translate(calc(var(--dx) * 0.4),calc(var(--dy) * 1.1)) scale(1.12)}100%{transform:translate(calc(var(--dx) * 1.3),calc(var(--dy) * 0.9)) scale(1.2)}}
+.lay{position:absolute;left:0;top:0;overflow:visible}
+.l1{animation:s1 15s ease-in-out infinite alternate}
+.l2{animation:s2 19s ease-in-out infinite alternate}
+.l3{animation:s3 23s ease-in-out infinite alternate}
+.l4{animation:s4 27s ease-in-out infinite alternate}
+.hl{position:absolute;border-radius:50%;mix-blend-mode:screen;animation:glow 17s ease-in-out infinite alternate}
+@keyframes fade{0%,100%{opacity:0}50%{opacity:var(--o)}}
+@keyframes up{0%{transform:translateY(40px)}100%{transform:translateY(-40px)}}
+.p{position:absolute;border-radius:50%;animation:fade 12s ease-in-out infinite,up 24s ease-in-out infinite alternate}
+</style>
+</head>
+<body>
+<main id="scene" aria-hidden="true">
+<div style="width: 1920px; height: 1080px; position: relative; overflow: hidden; background: #14050A">
+<svg class="lay l4" aria-hidden="true" width="1920" height="1080" viewBox="0 0 1920 1080" style="transform-origin: 900px 1500px"><defs><linearGradient id="dustliquid2g0" x1="900" y1="300" x2="900" y2="1080" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2A0C16"></stop><stop offset="1" stop-color="#12040A"></stop></linearGradient></defs><path d="M-300 1500 L-300 420 C300 330 800 480 1200 400 C1600 320 1900 360 2300 300 L2300 1500 Z" fill="url(#dustliquid2g0)"></path></svg>
+<svg class="lay l3" aria-hidden="true" width="1920" height="1080" viewBox="0 0 1920 1080" style="transform-origin: 900px 1500px"><defs><linearGradient id="dustliquid2g1" x1="900" y1="500" x2="900" y2="1080" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#4A1424"></stop><stop offset="1" stop-color="#14050A"></stop></linearGradient></defs><path d="M-300 1500 L-300 620 C400 520 900 700 1350 600 C1750 510 2000 560 2300 520 L2300 1500 Z" fill="url(#dustliquid2g1)"></path></svg>
+<svg class="lay l2" aria-hidden="true" width="1920" height="1080" viewBox="0 0 1920 1080" style="transform-origin: 2300px 1500px"><defs><linearGradient id="dustliquid2g2" x1="900" y1="750" x2="900" y2="1080" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#240A14"></stop><stop offset="1" stop-color="#0A0205"></stop></linearGradient></defs><path d="M-300 1500 L-300 820 C300 760 900 900 1400 800 C1800 720 2050 760 2300 740 L2300 1500 Z" fill="url(#dustliquid2g2)"></path></svg>
+<div class="hl" style="left: 300px; top: 0px; width: 900px; height: 900px; background: radial-gradient(circle, #6A2A3A 0%, rgba(0,0,0,0) 65%); opacity: 0.35; --dx: 220px; --dy: 120px; animation-duration: 22s"></div>
+<div class="hl" style="left: 1200px; top: 200px; width: 800px; height: 800px; background: radial-gradient(circle, #4A1A2A 0%, rgba(0,0,0,0) 65%); opacity: 0.35; --dx: -200px; --dy: 100px; animation-duration: 18s"></div>
+<div class="p" style="left: 533px; top: 744px; width: 4px; height: 4px; background: #E8A07F; --o: 0.61; animation-delay: -13.2s, -17.8s; animation-duration: 18s, 24s"></div>
+<div class="p" style="left: 1731px; top: 963px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.60; animation-delay: -3.5s, -1.2s; animation-duration: 12s, 24s"></div>
+<div class="p" style="left: 771px; top: 970px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.64; animation-delay: -5.3s, -2.4s; animation-duration: 13s, 24s"></div>
+<div class="p" style="left: 1507px; top: 453px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.43; animation-delay: -2.5s, -20.8s; animation-duration: 16s, 24s"></div>
+<div class="p" style="left: 1570px; top: 157px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.31; animation-delay: -8.6s, -3.0s; animation-duration: 10s, 24s"></div>
+<div class="p" style="left: 438px; top: 451px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.68; animation-delay: -2.3s, -4.0s; animation-duration: 15s, 24s"></div>
+<div class="p" style="left: 1114px; top: 429px; width: 2px; height: 2px; background: #E8A07F; --o: 0.33; animation-delay: -13.6s, -4.7s; animation-duration: 16s, 24s"></div>
+<div class="p" style="left: 54px; top: 749px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.44; animation-delay: -13.1s, -6.3s; animation-duration: 15s, 24s"></div>
+<div class="p" style="left: 1684px; top: 16px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.52; animation-delay: -9.9s, -1.6s; animation-duration: 15s, 24s"></div>
+<div class="p" style="left: 994px; top: 656px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.33; animation-delay: -6.6s, -4.2s; animation-duration: 14s, 24s"></div>
+<div class="p" style="left: 1545px; top: 742px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.63; animation-delay: -0.3s, -18.9s; animation-duration: 15s, 24s"></div>
+<div class="p" style="left: 1194px; top: 28px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.45; animation-delay: -9.9s, -15.0s; animation-duration: 13s, 24s"></div>
+<div class="p" style="left: 1557px; top: 513px; width: 2px; height: 2px; background: #E8A07F; --o: 0.67; animation-delay: -13.2s, -8.3s; animation-duration: 15s, 24s"></div>
+<div class="p" style="left: 523px; top: 957px; width: 4px; height: 4px; background: #D6B4BE; --o: 0.30; animation-delay: -10.5s, -19.1s; animation-duration: 14s, 24s"></div>
+<div class="p" style="left: 896px; top: 196px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.34; animation-delay: -7.2s, -8.7s; animation-duration: 12s, 24s"></div>
+<div class="p" style="left: 574px; top: 198px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.39; animation-delay: -4.4s, -4.3s; animation-duration: 11s, 24s"></div>
+<div class="p" style="left: 314px; top: 643px; width: 5px; height: 5px; background: #D6B4BE; --o: 0.70; animation-delay: -2.3s, -1.2s; animation-duration: 18s, 24s"></div>
+<div class="p" style="left: 75px; top: 496px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.58; animation-delay: -4.8s, -6.0s; animation-duration: 16s, 24s"></div>
+<div class="p" style="left: 124px; top: 77px; width: 2px; height: 2px; background: #E8A07F; --o: 0.61; animation-delay: -4.7s, -5.0s; animation-duration: 12s, 24s"></div>
+<div class="p" style="left: 1846px; top: 857px; width: 5px; height: 5px; background: #D6B4BE; --o: 0.30; animation-delay: -6.1s, -3.6s; animation-duration: 16s, 24s"></div>
+<div class="p" style="left: 299px; top: 938px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.66; animation-delay: -8.7s, -4.1s; animation-duration: 18s, 24s"></div>
+<div class="p" style="left: 1009px; top: 660px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.47; animation-delay: -4.1s, -9.7s; animation-duration: 12s, 24s"></div>
+<div class="p" style="left: 782px; top: 377px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.53; animation-delay: -7.0s, -8.1s; animation-duration: 11s, 24s"></div>
+<div class="p" style="left: 567px; top: 1039px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.41; animation-delay: -11.0s, -18.6s; animation-duration: 10s, 24s"></div>
+<div class="p" style="left: 754px; top: 585px; width: 3px; height: 3px; background: #E8A07F; --o: 0.63; animation-delay: -3.7s, -23.5s; animation-duration: 14s, 24s"></div>
+<div class="p" style="left: 1340px; top: 375px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.51; animation-delay: -0.2s, -13.1s; animation-duration: 14s, 24s"></div>
+<div class="p" style="left: 1385px; top: 570px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.46; animation-delay: -11.4s, -15.5s; animation-duration: 15s, 24s"></div>
+<div class="p" style="left: 570px; top: 717px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.58; animation-delay: -11.6s, -8.4s; animation-duration: 12s, 24s"></div>
+<div class="p" style="left: 931px; top: 756px; width: 5px; height: 5px; background: #D6B4BE; --o: 0.68; animation-delay: -7.3s, -12.7s; animation-duration: 12s, 24s"></div>
+<div class="p" style="left: 1723px; top: 751px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.67; animation-delay: -6.7s, -16.6s; animation-duration: 16s, 24s"></div>
+<div class="p" style="left: 1273px; top: 871px; width: 2px; height: 2px; background: #E8A07F; --o: 0.39; animation-delay: -7.7s, -20.8s; animation-duration: 14s, 24s"></div>
+<div class="p" style="left: 66px; top: 410px; width: 5px; height: 5px; background: #D6B4BE; --o: 0.32; animation-delay: -6.2s, -15.6s; animation-duration: 13s, 24s"></div>
+<div class="p" style="left: 379px; top: 95px; width: 5px; height: 5px; background: #D6B4BE; --o: 0.69; animation-delay: -13.7s, -4.0s; animation-duration: 12s, 24s"></div>
+<div class="p" style="left: 659px; top: 381px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.47; animation-delay: -7.7s, -10.0s; animation-duration: 15s, 24s"></div>
+<div class="p" style="left: 1366px; top: 157px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.52; animation-delay: -3.3s, -21.7s; animation-duration: 10s, 24s"></div>
+<div class="p" style="left: 840px; top: 580px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.64; animation-delay: -12.1s, -16.5s; animation-duration: 18s, 24s"></div>
+<div class="p" style="left: 83px; top: 627px; width: 3px; height: 3px; background: #E8A07F; --o: 0.29; animation-delay: -7.6s, -8.1s; animation-duration: 14s, 24s"></div>
+<div class="p" style="left: 1686px; top: 274px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.44; animation-delay: -11.4s, -15.4s; animation-duration: 15s, 24s"></div>
+<div class="p" style="left: 301px; top: 331px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.52; animation-delay: -7.9s, -23.0s; animation-duration: 12s, 24s"></div>
+<div class="p" style="left: 196px; top: 729px; width: 4px; height: 4px; background: #D6B4BE; --o: 0.62; animation-delay: -9.3s, -9.2s; animation-duration: 15s, 24s"></div>
+<div class="p" style="left: 1886px; top: 298px; width: 4px; height: 4px; background: #D6B4BE; --o: 0.40; animation-delay: -12.3s, -13.5s; animation-duration: 16s, 24s"></div>
+<div class="p" style="left: 473px; top: 1020px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.38; animation-delay: -13.6s, -9.1s; animation-duration: 12s, 24s"></div>
+<div class="p" style="left: 1226px; top: 542px; width: 4px; height: 4px; background: #E8A07F; --o: 0.58; animation-delay: -4.2s, -6.0s; animation-duration: 10s, 24s"></div>
+<div class="p" style="left: 639px; top: 1017px; width: 3px; height: 3px; background: #D6B4BE; --o: 0.67; animation-delay: -2.0s, -0.6s; animation-duration: 17s, 24s"></div>
+<div class="p" style="left: 610px; top: 91px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.60; animation-delay: -11.6s, -0.3s; animation-duration: 18s, 24s"></div>
+<div class="p" style="left: 570px; top: 508px; width: 4px; height: 4px; background: #D6B4BE; --o: 0.67; animation-delay: -10.9s, -5.9s; animation-duration: 14s, 24s"></div>
+<div class="p" style="left: 1487px; top: 595px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.38; animation-delay: -8.5s, -11.4s; animation-duration: 11s, 24s"></div>
+<div class="p" style="left: 1567px; top: 268px; width: 2px; height: 2px; background: #D6B4BE; --o: 0.39; animation-delay: -7.5s, -8.1s; animation-duration: 14s, 24s"></div>
+<div style="position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 45%, rgba(0,0,0,0.55) 100%)"></div>
+</div>
+</main>
+</body>
+</html>

@@ -1,0 +1,29 @@
+{
+  "name": "hearth",
+  "productName": "Hearth",
+  "version": "1.1.16",
+  "private": true,
+  "description": "A quiet screen for the room. Queue videos, pages, and decks from a phone.",
+  "author": "Hearth",
+  "repository": "github:jurekpolok/hearth",
+  "bugs": "https://github.com/jurekpolok/hearth/issues",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "test": "node --test",
+    "dist": "electron-builder",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "dependencies": {
+    "ffmpeg-static": "5.3.0",
+    "pdfjs-dist": "^5.4.296",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^39.2.7",
+    "electron-builder": "^26.0.12"
+  }
+}

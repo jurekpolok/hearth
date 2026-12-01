@@ -1,0 +1,52 @@
+appId: app.hearth.screen
+productName: Hearth
+executableName: hearth
+artifactName: Hearth-${version}-${os}-${arch}.${ext}
+copyright: Copyright © 2026
+directories:
+  output: release
+  buildResources: build
+files:
+  - "package.json"
+  - "src/**/*"
+  - "assets/**/*"
+  - "!**/*.md"
+  - "!**/.DS_Store"
+asar: true
+asarUnpack:
+  - "node_modules/ffmpeg-static/ffmpeg{,.exe}"
+npmRebuild: false
+mac:
+  category: public.app-category.entertainment
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  icon: build/icon.png
+  target:
+    - dmg
+    - zip
+win:
+  icon: build/icon.ico
+  target:
+    - nsis
+    - zip
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  runAfterFinish: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Hearth
+linux:
+  category: AudioVideo
+  icon: build/icons
+  executableName: hearth
+  synopsis: A quiet screen for the room
+  description: Queue videos, pages, and decks from a phone on the same network.
+  target:
+    - AppImage
+    - deb
+deb:
+  afterInstall: build/linux-after-install.sh
+  afterRemove: build/linux-after-remove.sh

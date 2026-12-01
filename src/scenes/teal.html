@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field liquid teal</title>
+<style>
+html,body{height:100%;margin:0;overflow:hidden;background:#000}#scene{position:fixed;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(calc(max(100vw / 1920px, 100vh / 1080px)));transform-origin:center center}
+@keyframes s1{0%{transform:rotate(-5deg) translate(-90px,30px)}50%{transform:rotate(1deg) translate(20px,-40px) scale(1.02)}100%{transform:rotate(5deg) translate(90px,-10px)}}
+@keyframes s2{0%{transform:rotate(4.5deg) translate(80px,-35px)}50%{transform:rotate(-1deg) translate(-10px,30px) scale(1.03)}100%{transform:rotate(-4.5deg) translate(-80px,20px)}}
+@keyframes s3{0%{transform:translate(-110px,50px) scale(1)}50%{transform:translate(20px,-30px) rotate(1.5deg) scale(1.06)}100%{transform:translate(110px,-50px) scale(1.1)}}
+@keyframes s4{0%{transform:rotate(-3.2deg) translate(55px,50px)}50%{transform:rotate(0.5deg) translate(-20px,-10px) scale(1.02)}100%{transform:rotate(3.2deg) translate(-55px,-50px)}}
+@keyframes glow{0%{transform:translate(0,0) scale(1)}50%{transform:translate(calc(var(--dx) * 0.4),calc(var(--dy) * 1.1)) scale(1.12)}100%{transform:translate(calc(var(--dx) * 1.3),calc(var(--dy) * 0.9)) scale(1.2)}}
+.lay{position:absolute;left:0;top:0;overflow:visible}
+.l1{animation:s1 15s ease-in-out infinite alternate}
+.l2{animation:s2 19s ease-in-out infinite alternate}
+.l3{animation:s3 23s ease-in-out infinite alternate}
+.l4{animation:s4 27s ease-in-out infinite alternate}
+.hl{position:absolute;border-radius:50%;mix-blend-mode:screen;animation:glow 17s ease-in-out infinite alternate}
+@keyframes sweep{0%{-webkit-mask-position:-300px -200px;mask-position:-300px -200px}100%{-webkit-mask-position:1300px 500px;mask-position:1300px 500px}}
+.fglow{-webkit-mask-image:radial-gradient(circle,#000 0,transparent 70%);mask-image:radial-gradient(circle,#000 0,transparent 70%);-webkit-mask-size:900px 900px;mask-size:900px 900px;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;animation:sweep 24s ease-in-out infinite alternate}
+</style>
+</head>
+<body>
+<main id="scene" aria-hidden="true">
+<div style="width: 1920px; height: 1080px; position: relative; overflow: hidden; background: #012824">
+<svg class="lay l2" aria-hidden="true" width="1920" height="1080" viewBox="0 0 1920 1080" style="transform-origin: 2200px -400px"><defs><linearGradient id="fieldliquid1g0" x1="1500" y1="-100" x2="1300" y2="500" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#000B0A"></stop><stop offset="1" stop-color="#0E1F1A"></stop></linearGradient></defs><path d="M1100 -300 C1000 0 1030 260 1110 480 L2400 -300 Z" fill="url(#fieldliquid1g0)"></path></svg>
+<svg class="lay l3" aria-hidden="true" width="1920" height="1080" viewBox="0 0 1920 1080" style="transform-origin: 0px 1300px"><defs><linearGradient id="fieldliquid1g1" x1="200" y1="1100" x2="900" y2="800" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0F1F1A"></stop><stop offset="1" stop-color="#010C0B"></stop></linearGradient></defs><path d="M-300 1250 C300 1080 700 970 960 790 L1000 1500 L-300 1500 Z" fill="url(#fieldliquid1g1)"></path></svg>
+<svg class="lay l1" aria-hidden="true" width="1920" height="1080" viewBox="0 0 1920 1080" style="transform-origin: 1700px 1500px"><defs><linearGradient id="fieldliquid1g2" x1="1500" y1="250" x2="1400" y2="1080" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2B6A5E"></stop><stop offset="1" stop-color="#03302B"></stop></linearGradient></defs><path d="M2400 -80 L1110 470 C990 545 930 640 945 790 C960 940 990 1060 950 1500 L2400 1500 Z" fill="url(#fieldliquid1g2)"></path></svg>
+<div class="hl" style="left: -100px; top: -150px; width: 1200px; height: 1200px; background: radial-gradient(circle, #0B4F46 0%, rgba(0,0,0,0) 65%); opacity: 0.85; --dx: -260px; --dy: 120px; animation-duration: 22s"></div>
+<div class="hl" style="left: 1150px; top: 0px; width: 800px; height: 800px; background: radial-gradient(circle, #3C7F70 0%, rgba(0,0,0,0) 65%); opacity: 0.45; --dx: 220px; --dy: 160px; animation-duration: 18s"></div>
+<div style="position: absolute; inset: 0; background-image: radial-gradient(circle, rgba(160,220,200,0.08) 2.5px, transparent 3px); background-size: 48px 48px; background-position: 24px 24px"></div>
+<div class="fglow" style="position: absolute; inset: 0; background-image: radial-gradient(circle, #7FD1C1 3.5px, transparent 4px); background-size: 48px 48px; background-position: 24px 24px"></div>
+<div style="position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 45%, rgba(0,0,0,0.55) 100%)"></div>
+</div>
+</main>
+</body>
+</html>
