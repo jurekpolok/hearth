@@ -8,7 +8,7 @@ Hearth turns a TV connected to a computer into a shared media screen. Scan the o
 - Save reusable playlists and schedule them in daily time slots.
 - Play back saved media locally and rotate screensavers when the display is idle or playing audio.
 
-The desktop app runs on macOS, Windows, and Linux. It serves the phone controls over the local network.
+**Published installers are macOS only for now** (Apple Silicon and Intel). The codebase still has Windows and Linux packaging scripts for later; those platforms are not offered as supported downloads yet.
 
 <a href="https://buymeacoffee.com/jurekpolok"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" width="170"></a>
 
@@ -37,24 +37,23 @@ npm ci
 npm start
 ```
 
-Hearth opens in a window. Scan the pairing QR code with a phone on the same network. Use **Queue** to add media and **Library** to manage playlists, files, and screensavers. Use Hearth on a trusted local network and keep its port off the public internet.
+Hearth opens in a window. Scan the pairing QR code with a phone on the same network. Use **Queue** to add media and **Library** to manage playlists, files, and screensavers.
 
-## Build an installer
+**Network:** use Hearth on a trusted local network and keep its port off the public internet. Anyone on that network who has the pairing code (or a paired phone) can control the TV.
 
-Build on the machine you are packaging for.
+For high-resolution downloads when running from source, install FFmpeg on your `PATH` or run `npm run ffmpeg:build` with the build tools below.
+
+## Build a macOS installer
+
+Build on a Mac. Packaging compiles the pinned FFmpeg release once per architecture and bundles it, so installer users can save high-resolution videos without a separate setup step. The first build needs network access and the Xcode Command Line Tools.
 
 ```bash
 npm ci
-npm run dist:mac     # .dmg and .zip
-npm run dist:win     # per-user installer, opens Hearth when it finishes
-npm run dist:linux   # AppImage and .deb
+npm run dist:mac -- --arm64   # Apple Silicon
+npm run dist:mac -- --x64     # Intel
 ```
 
 The Mac build is unsigned. The first time you open it, use the Open button in the system warning (or right-click the app and choose Open). Opening it once adds a login item. A disk image cannot launch the app by itself.
-
-On Windows, the installer runs per user, opens Hearth when it finishes, and registers it to start at login.
-
-On Linux the `.deb` adds `/etc/xdg/autostart/hearth.desktop`, so a signed-in session starts Hearth. The AppImage writes a login entry for the user the first time it runs. The Room switch on the phone turns that personal entry on or off. The `.deb` entry stays, and a second launch exits because Hearth allows one window.
 
 `npm start` is for development. It opens a window and does not register a login item or take over the screen.
 
@@ -64,7 +63,9 @@ On Linux the `.deb` adds `/etc/xdg/autostart/hearth.desktop`, so a signed-in ses
 2. Allow Hearth on private networks. It listens on port 4737, and on the next free port up to 4757 if that one is taken.
 3. Connect the phone to the same network and scan the setup QR code, or type the address shown next to it. Hearth shows the computer’s `.local` name when it resolves on the network. Set the Wi-Fi name from the TV gear or **Room** to show it beside the QR code.
 
-The first launch prepares the video engine (yt-dlp). Tap **Add** in **Queue** or in a playlist and paste a link. A video can start from the network as soon as the link resolves. Hearth saves the best available resolution in the background and uses the file on the next play. The installer includes FFmpeg to combine separate video and audio tracks. Pictures are saved at their original size and quality. If YouTube asks for a sign-in, enter the path to a Netscape `cookies.txt` on the TV computer under **Room → Video engine**. PowerPoint needs LibreOffice on the computer. PDF, HTML, and pictures do not.
+The first launch prepares the video engine (yt-dlp). Tap **Add** in **Queue** or in a playlist and paste a link. A video can start from the network as soon as the link resolves. Hearth saves the best available resolution in the background and uses the file on the next play. The installer includes FFmpeg to combine separate video and audio tracks. Pictures are saved at their original size and quality. If YouTube asks for a sign-in, enter the path to a Netscape `cookies.txt` on the TV computer under **Room → Video engine**. That file can hold login cookies — keep it private. PowerPoint needs LibreOffice on the computer. PDF, HTML, and pictures do not.
+
+**Downloads:** only save media you have the right to save. Site terms of service may still restrict downloading even when you can play the stream in a browser.
 
 Queue looping is on by default. Tap the loop icon on the item row or in **Now** to repeat that item. **Next** still moves to the next item in the queue. **Stop playback** brings up the idle screen.
 
@@ -90,7 +91,7 @@ If you lose access to a phone, open the **settings gear** on the TV. **Stop play
 
 ## Data
 
-Hearth keeps the queue, the code, and downloaded files in the app data folder: `~/Library/Application Support/Hearth` on macOS, `%APPDATA%\Hearth` on Windows, and `~/.config/Hearth` on Linux.
+Hearth keeps the queue, the code, and downloaded files in the app data folder: `~/Library/Application Support/Hearth` on macOS. See [PRIVACY.md](PRIVACY.md) for what stays local and what network requests Hearth may make.
 
 ## Develop
 
@@ -101,3 +102,7 @@ npm start
 ```
 
 yt-dlp is fetched from the official releases for personal playback of videos you have the right to save.
+
+## License
+
+Hearth’s own code is available under the [MIT License](LICENSE). Third-party software and assets keep their own terms — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Installers include a standalone [FFmpeg](https://ffmpeg.org/) build under LGPL 2.1 or later. Its license, corresponding source archive, and build script are in the app’s `ffmpeg` resources directory.

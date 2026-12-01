@@ -13,8 +13,19 @@ files:
   - "!**/*.md"
   - "!**/.DS_Store"
 asar: true
-asarUnpack:
-  - "node_modules/ffmpeg-static/ffmpeg{,.exe}"
+beforePack: scripts/build-ffmpeg.cjs
+extraResources:
+  - from: LICENSE
+    to: LICENSE
+  - from: PRIVACY.md
+    to: PRIVACY.md
+  - from: THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+  - from: ".hearth-build/ffmpeg/${platform}-${arch}"
+    to: ffmpeg
+    filter:
+      - "**/*"
+      - "!build.sha256"
 npmRebuild: false
 mac:
   category: public.app-category.entertainment

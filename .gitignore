@@ -6,6 +6,7 @@ dist/
 user-data/
 .hearth-preview/
 .hearth-local/
+.hearth-build/
 shots/
 .env
 .env.*
