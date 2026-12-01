@@ -631,7 +631,7 @@ function swipeWrap(className, children, { next, remove, nextLabel = 'Next' } = {
   };
   face.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
-    if (event.target.closest('.more, .repeat, .play-list, input, select, textarea')) return;
+    if (event.target.closest('.repeat, .play-list, input, select, textarea')) return;
     if (openSwipe && openSwipe.face !== face) closeOpenSwipe();
     startX = event.clientX;
     startY = event.clientY;
@@ -670,6 +670,10 @@ function swipeWrap(className, children, { next, remove, nextLabel = 'Next' } = {
     face.classList.remove('is-dragging');
     if (axis !== 'x') return;
     suppressClick = true;
+    if (event.type === 'pointercancel') {
+      settle(0);
+      return;
+    }
     const width = Math.max(row.getBoundingClientRect().width, 1);
     const openAt = Math.min(88, width * 0.34);
     const commitAt = Math.min(width * 0.72, Math.max(openAt + 48, width * 0.5));

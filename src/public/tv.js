@@ -47,6 +47,7 @@ let sceneRun = 0;
 let timerFor = '';
 let appliedSrc = '';
 let appliedNonce = '';
+let streamFallbackNonce = '';
 let resumeAtOverride = null;
 let localSeek = -1;
 let suppress = false;
@@ -289,7 +290,7 @@ function fadeDown(video) {
   const start = performance.now();
   const step = (now) => {
     if (token !== mixToken) return;
-    const t = Math.min(1, (now - start) / FADE_MS);
+    const t = Math.max(0, Math.min(1, (now - start) / FADE_MS));
     video.volume = from * (1 - t);
     if (t < 1) requestAnimationFrame(step);
     else mixing = false;
@@ -305,7 +306,7 @@ function mixTo(outgoing, incoming, target) {
   const start = performance.now();
   const step = (now) => {
     if (token !== mixToken) return;
-    const t = Math.min(1, (now - start) / FADE_MS);
+    const t = Math.max(0, Math.min(1, (now - start) / FADE_MS));
     incoming.volume = target * t;
     outgoing.volume = from * (1 - t);
     if (t < 1) requestAnimationFrame(step);
@@ -319,7 +320,7 @@ function mixTo(outgoing, incoming, target) {
 }
 
 function finishLeave(layer) {
-  if (layer === shownLayer || layer.classList.contains('is-shown')) return;
+  if (layer === shownLayer || layer === pending || !layer.classList.contains('is-leaving')) return;
   layer.classList.remove('is-leaving');
   if (layer.classList.contains('deck')) layer.replaceChildren();
   if (layer.tagName === 'IFRAME') {
@@ -502,6 +503,12 @@ function statusLine(item) {
 
 function syncMedia(stage) {
   const item = currentItem();
+  if (stage !== 'video' && stage !== 'audio' && pending) {
+    const incoming = pending;
+    pending = null;
+    appliedSrc = '';
+    pauseVideo(incoming, true);
+  }
   if ((stage === 'video' || stage === 'audio') && item) bindVideo(item);
   else if (stage === 'image' && item) bindStill(item);
   else if (stage === 'html' && item) bindFrame(item);
@@ -531,60 +538,79 @@ function commitIncoming(video) {
   else if (shownLayer && players.includes(shownLayer)) concealStage();
 }
 
-function bindVideo(item) {
+function bindVideo(item, recoverySrc = '') {
   clearTimer();
   const fileUrl = item.fileUrl ? new URL(item.fileUrl, location.origin).href : '';
   const streamUrl = item.streamUrl || '';
-  const choice = playbackSource({
-    fileUrl, streamUrl, appliedSrc, appliedNonce, playNonce: state.playNonce,
-  });
-  if (!choice.src) return;
   const nonce = String(state.playNonce);
+  const choice = playbackSource({
+    fileUrl: streamFallbackNonce === nonce ? '' : fileUrl, streamUrl, appliedSrc, appliedNonce, playNonce: nonce,
+  });
+  const src = recoverySrc || choice.src;
+  if (!src) return;
   const video = pending || player;
-  if (choice.src !== appliedSrc || nonce !== appliedNonce) {
+  if (src !== appliedSrc || nonce !== appliedNonce) {
     const outgoing = player;
     const incoming = players.find((entry) => entry !== outgoing) || outgoing;
-    if (pending && pending !== incoming) pauseVideo(pending, true);
+    // This element may still be fading out from the previous handoff.
+    ++mixToken;
+    mixing = false;
+    outgoing.volume = targetVolume();
+    incoming.classList.remove('is-leaving');
     const live = Number.isFinite(outgoing.currentTime) ? outgoing.currentTime : 0;
     const recovering = Number.isFinite(resumeAtOverride) && resumeAtOverride > 0;
     const resumeAt = recovering ? resumeAtOverride : (choice.swap && live > 0 ? live : (state.position || 0));
     resumeAtOverride = null;
-    appliedSrc = choice.src;
+    appliedSrc = src;
     appliedNonce = nonce;
+    const loadSeek = state.seekNonce;
+    localSeek = loadSeek;
     pending = incoming;
     incoming.volume = 0;
     if (!shownLayer && item.thumbUrl) incoming.poster = item.thumbUrl;
     const gentle = choice.swap || recovering;
     const minimum = gentle ? 0.25 : 1;
     const margin = gentle ? 0.25 : 2;
+    const isPending = () => pending === incoming && ['video', 'audio'].includes(chooseStage());
+    const showPausedFrame = () => {
+      if (isPending() && state.paused && !incoming.seeking && incoming.readyState >= 2) commitIncoming(incoming);
+    };
+    incoming.onloadeddata = showPausedFrame;
+    incoming.onseeked = showPausedFrame;
     incoming.onloadedmetadata = () => {
-      if (pending !== incoming) return;
-      if (resumeAt > minimum && Number.isFinite(incoming.duration) && resumeAt < incoming.duration - margin) {
+      if (!isPending()) return;
+      if (state.seekNonce !== loadSeek) {
+        incoming.currentTime = state.seekTo || 0;
+      } else if (resumeAt > minimum && Number.isFinite(incoming.duration) && resumeAt < incoming.duration - margin) {
         incoming.currentTime = resumeAt;
       }
       if (!state.paused && !state.holdClock) startPlay(incoming);
-      else commitIncoming(incoming);
+      else showPausedFrame();
     };
-    incoming.addEventListener('playing', () => commitIncoming(incoming), { once: true });
-    incoming.src = choice.src;
+    incoming.src = src;
     return;
   }
   if (state.seekNonce !== localSeek) {
     localSeek = state.seekNonce;
     suppress = true;
-    video.currentTime = state.seekTo || 0;
+    if (video.readyState >= 1) video.currentTime = state.seekTo || 0;
     window.setTimeout(() => { suppress = false; }, 200);
   }
-  if (state.paused && !video.paused) video.pause();
+  if (state.paused) {
+    video.pause();
+    if (pending) player.pause();
+  }
   if (!state.paused && !state.holdClock && video.paused) startPlay(video);
+  if (!pending && video.readyState >= 2 && chooseStage() === 'video') presentLayer(video);
 }
 
 function startPlay(video = player) {
+  const src = video.src;
   const attempt = video.play();
   if (!attempt) return;
-  attempt.then(() => { gate.hidden = true; }).catch(() => {
-    gate.hidden = false;
-    if (pending === video) commitIncoming(video);
+  const isCurrent = () => video === (pending || player) && video.src === src;
+  attempt.then(() => { if (isCurrent()) gate.hidden = true; }, (error) => {
+    if (isCurrent() && error.name === 'NotAllowedError' && !state?.paused && !state?.holdClock) gate.hidden = false;
   });
 }
 
@@ -752,29 +778,30 @@ for (const video of players) {
     }
   });
   video.addEventListener('playing', () => {
-    if (video !== player && video !== pending) return;
+    if (video !== (pending || player) || !['video', 'audio'].includes(chooseStage())) return;
     const item = currentItem();
     if (item) retries.delete(item.id);
+    commitIncoming(video);
   });
   video.addEventListener('error', () => {
-    if (video !== player && video !== pending) return;
+    if (video !== (pending || player) || !['video', 'audio'].includes(chooseStage())) return;
     const item = currentItem();
     if (!item || !state || state.holdClock) return;
-    if (video === pending) pending = null;
     const fileUrl = item.fileUrl ? new URL(item.fileUrl, location.origin).href : '';
+    const nonce = String(state.playNonce);
     const decision = playbackRecovery({
-      fileUrl,
+      fileUrl: streamFallbackNonce === nonce ? '' : fileUrl,
       streamUrl: item.streamUrl || '',
-      currentSrc: video.currentSrc || '',
+      currentSrc: video.currentSrc || video.src,
       download: item.download,
       reloads: retries.get(item.id) || 0,
     });
     if (decision.action === 'use' || decision.action === 'reload') {
       retries.set(item.id, (retries.get(item.id) || 0) + 1);
-      resumeAtOverride = Number.isFinite(video.currentTime) ? video.currentTime : (state.position || 0);
+      resumeAtOverride = video.currentTime > 0 ? video.currentTime : (state.position || 0);
+      if (fileUrl && decision.src !== fileUrl) streamFallbackNonce = nonce;
       appliedSrc = '';
-      appliedNonce = '';
-      syncMedia(chooseStage());
+      bindVideo(item, decision.src);
       return;
     }
     if (decision.action === 'retry') {
@@ -789,7 +816,7 @@ for (const video of players) {
     poke();
   });
 }
-gate.addEventListener('click', () => { gate.hidden = true; startPlay(); });
+gate.addEventListener('click', () => { gate.hidden = true; startPlay(pending || player); });
 
 function showResetPanel(show) {
   resetPanel.hidden = !show;
