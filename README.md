@@ -10,6 +10,8 @@ Hearth turns a TV connected to a computer into a shared media screen. Scan the o
 
 The desktop app runs on macOS, Windows, and Linux. It serves the phone controls over the local network.
 
+<a href="https://buymeacoffee.com/jurekpolok"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" width="170"></a>
+
 ## From phone to TV
 
 ### Pair your phone
