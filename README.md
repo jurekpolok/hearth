@@ -2,11 +2,29 @@
 
 Hearth turns a TV connected to a computer into a shared media screen. Scan the on-screen QR code with a phone on the same local network to queue videos, music, photos, web pages, and slide decks. Use it for background music at home, a photo rotation, or scheduled playback on a shared display.
 
+![Hearth on a TV and phone, with a screensaver on the TV and music controls on the phone](docs/images/hearth-banner.png)
+
 - Control playback from your phone’s browser, including the queue, volume, and playback order.
 - Save reusable playlists and schedule them in daily time slots.
 - Play back saved media locally and rotate screensavers when the display is idle or playing audio.
 
 The desktop app runs on macOS, Windows, and Linux. It serves the phone controls over the local network.
+
+## From phone to TV
+
+### Pair your phone
+
+Scan the QR code on the TV or enter the four-digit code on your phone.
+
+![The TV pairing screen beside the phone’s four-digit code entry](docs/images/pairing.png)
+
+### Queue and play
+
+Add an item from your phone, then manage what plays next while the video stays on the TV.
+
+![A video on the TV beside the phone queue, with the current video selected above the next item](docs/images/queue-and-playback.png)
+
+*Screenshots show a demo room. The garden clip comes from the [MDN video example](https://interactive-examples.mdn.mozilla.net/pages/tabbed/video.html).*
 
 ## Quick start
 
