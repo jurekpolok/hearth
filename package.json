@@ -23,7 +23,7 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "electron": "^39.2.7",
+    "electron": "^42.11.16",
     "electron-builder": "^26.0.12"
   }
 }
