@@ -1592,8 +1592,8 @@ function setPlayButton(button, paused) {
   button.setAttribute('aria-label', paused ? 'Play' : 'Pause');
   const play = button.querySelector('.icon-play');
   const pause = button.querySelector('.icon-pause');
-  if (play) play.hidden = !paused;
-  if (pause) pause.hidden = paused;
+  play?.toggleAttribute('hidden', !paused);
+  pause?.toggleAttribute('hidden', paused);
 }
 
 function paintRoom() {
@@ -1897,7 +1897,15 @@ document.querySelector('#quit').addEventListener('click', () => {
     copy: 'Open Hearth on the TV computer to reconnect.',
     label: 'Quit Hearth',
     danger: true,
-    submit: () => command('/api/quit'),
+    submit: async () => {
+      try {
+        await command('/api/quit');
+      } catch (error) {
+        if (error instanceof TypeError) throw new Error('Connection lost. Check whether Hearth is still open on the TV.');
+        throw error;
+      }
+      note('Hearth is shutting down.');
+    },
   });
 });
 

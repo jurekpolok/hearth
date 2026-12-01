@@ -453,7 +453,8 @@ export async function startServer(options = {}) {
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/quit') {
-      host.quit?.();
+      res.setHeader('Connection', 'close');
+      res.once('finish', () => host.quit?.());
       return sendJson(res, 200, { ok: true });
     }
     sendJson(res, 404, { error: 'Not found.' });
