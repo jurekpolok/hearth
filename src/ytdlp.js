@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import bundledFfmpeg from 'ffmpeg-static';
+import { fileURLToPath } from 'node:url';
 import { downloadFormat, STREAM_FORMAT } from './constants.js';
 
 function cookiesArgs(cookies) {
@@ -114,10 +114,11 @@ export function findBinary(names, extras = []) {
 }
 
 export function findFfmpeg() {
-  const bundled = bundledFfmpeg?.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
-  if (bundled && fs.existsSync(bundled)) return bundled;
-  const extras = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
-  return findBinary([process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'], extras);
+  const target = `${process.platform}-${process.arch}`;
+  const built = fileURLToPath(new URL(`../.hearth-build/ffmpeg/${target}/`, import.meta.url));
+  const dirs = [built, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
+  if (process.resourcesPath) dirs.unshift(path.join(process.resourcesPath, 'ffmpeg'));
+  return findBinary([process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'], dirs);
 }
 
 function assetName() {
