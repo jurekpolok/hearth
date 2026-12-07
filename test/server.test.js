@@ -65,6 +65,48 @@ function multipart(filename, file, type) {
   return { body, boundary };
 }
 
+test('a guest QR grants queue additions without exposing the room or starting playback', async () => {
+  const { dir, started } = await boot({ trustLoopback: false, addresses: () => ['127.0.0.1'] });
+  const { port, library } = started;
+  const post = (pathname, token, body = {}) => call(port, { method: 'POST', path: pathname, token, body });
+  try {
+    assert.equal((await post('/api/guest/invite')).status, 401);
+    const owner = library.pair(library.code);
+    const invitation = (await post('/api/guest/invite', owner)).json;
+    assert.match(invitation.qr, /^data:image\/png;base64,/);
+    const url = new URL(invitation.url);
+    assert.equal(url.pathname, '/guest');
+    assert.equal(url.search, '');
+    const guest = url.hash.slice(1);
+    assert.equal((await call(port, { path: '/api/guest', token: guest })).status, 200);
+    const add = (source) => post('/api/guest/queue', guest, { url: source });
+    assert.equal((await add('file:///example')).status, 400);
+    assert.equal((await call(port, { path: '/api/state', token: guest })).status, 401);
+    assert.equal((await post('/api/transport', guest, { action: 'next' })).status, 401);
+    assert.equal((await post('/api/guest/invite', guest)).status, 401);
+    assert.equal((await post('/api/queue', guest, { url: 'https://example.com/' })).status, 401);
+
+    const first = 'https://example.com/first';
+    assert.equal((await add(first)).json.duplicate, false);
+    assert.equal(library.holdClock, true);
+    assert.equal(library.nowPlayingId, null);
+    assert.equal((await add(first)).json.duplicate, true);
+    const pending = library.addLink({ url: 'https://www.youtube.com/watch?v=abcdefghijk' }).item;
+    await add('https://www.youtube.com/watch?v=zyxwvutsrqp');
+    const guestItem = library.items.at(-1);
+    library.update(guestItem.id, { streamUrl: 'https://example.com/ready.mp4' });
+    assert.equal(library.nowPlayingId, pending.id);
+
+    assert.equal((await post('/api/guest/end', owner)).status, 200);
+    assert.equal((await add('https://example.com/another')).status, 401);
+    const next = (await post('/api/guest/invite', owner)).json;
+    assert.notEqual(new URL(next.url).hash, url.hash);
+  } finally {
+    await started.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('remote quit acknowledges the request and closes with an active media transfer', async () => {
   let response;
   let finishedBeforeQuit;

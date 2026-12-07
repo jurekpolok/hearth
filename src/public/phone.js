@@ -21,10 +21,26 @@ const placeInput = document.querySelector('#place');
 const placeResults = document.querySelector('#place-results');
 const placeStatus = document.querySelector('#place-status');
 const popup = document.querySelector('#actions-popup');
+const quietHoursEnabled = document.querySelector('#quiet-hours-enabled');
+const quietHoursTimes = document.querySelector('#quiet-hours-times');
+const quietHoursStart = document.querySelector('#quiet-hours-start');
+const quietHoursEnd = document.querySelector('#quiet-hours-end');
+const quietHoursStatus = document.querySelector('#quiet-hours-status');
+const quietHoursBanner = document.querySelector('#quiet-hours-banner');
+const roomPage = document.querySelector('#page-room');
+const roomTab = document.querySelector('[data-tab="room"]');
+const linkStatus = document.querySelector('#link');
+const linkLabel = document.querySelector('#link-label');
+const linkDetails = document.querySelector('#link-details');
+const linkLastSeen = document.querySelector('#link-last-seen');
+const linkRetry = document.querySelector('#link-retry');
+const seenKey = 'hearth.lastSeen';
+const seenFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const GLOBAL_SCREENSAVERS = 'global-screensavers';
 const pages = ['now', 'queue', 'library', 'room'];
 
 let state = null;
+let itemsById = new Map();
 let openId = null;
 let libraryTab = 'playlists';
 let libraryPane = 'items';
@@ -43,6 +59,12 @@ let placeSearchTimer;
 let placeSearchVersion = 0;
 let placeChoices = [];
 let activePlace = -1;
+let quietHoursSignature = '';
+let connectionStatus = 'connecting';
+let savedSeen = Number(localStorage.getItem(seenKey));
+let lastSeen = Number.isFinite(savedSeen) && savedSeen > 0 && savedSeen <= Date.now() ? savedSeen : 0;
+
+document.querySelector('#link-address').textContent = location.origin;
 
 function note(message = '') {
   notice.textContent = message;
@@ -54,16 +76,14 @@ function note(message = '') {
 }
 
 function findItem(id) {
-  if (!state || !id) return null;
-  return [...state.items, ...state.screensavers, ...state.uploads, ...state.downloads,
-    ...state.schedule.flatMap(({ item }) => item ? [item] : []),
-    ...state.playlists.flatMap((playlist) => playlist.items)].find((item) => item.id === id) || null;
+  return itemsById.get(id) || null;
 }
 
 function pack(item) {
-  return [item.id, item.kind, item.title, item.status, item.download, item.error, item.playable,
+  return [item.id, item.kind, item.title, item.status, item.download, item.error, item.downloadError, item.playable,
     item.pageSeconds, item.playSeconds, JSON.stringify(item.slideSeconds), item.hold, item.fileName,
-    item.author, item.screensaver, item.audioOnly, item.playAsAudio, item.repeat, item.queueGroupId, item.queuePlaylistName].join(':');
+    item.fileSize, item.thumbUrl, item.author, item.screensaver, item.audioOnly, item.playAsAudio, item.repeat,
+    item.queueGroupId, item.queuePlaylistName].join(':');
 }
 
 function sign(next) {
@@ -74,7 +94,7 @@ function sign(next) {
     next.screensavers.map(pack).join('|'),
     next.uploads.map(pack).join('|'),
     next.downloads.map(pack).join('|'),
-    next.activeScheduleId, next.playbackLoop, next.scheduleTimeZone,
+    next.activeScheduleId, next.playbackLoop, next.scheduleTimeZone, JSON.stringify(next.quietHours), next.blackoutActive,
     next.schedule.map(({ id, start, end, loop, playlistId, item }) => [id, start, end, loop, playlistId, item && pack(item)].join(':')).join('|'),
     next.saverPick,
     next.playlists.map((playlist) => `${playlist.id}:${playlist.name}:${playlist.saverPick || ''}:${playlist.items.map(pack).join(',')}`).join(';'),
@@ -82,9 +102,9 @@ function sign(next) {
   ].join('~');
 }
 
-function artUrl(item) {
+function artUrl(item, { small = false } = {}) {
   if (!item) return '';
-  const url = item.thumbUrl || (item.kind === 'image' ? item.fileUrl : '');
+  const url = item.thumbUrl || (item.kind === 'image' ? (small && item.photoThumbUrl) || item.fileUrl : '');
   const token = getToken();
   return url && token ? `${url}?token=${encodeURIComponent(token)}` : (url || '');
 }
@@ -104,18 +124,18 @@ function markFor(item) {
   return item || { kind: 'video' };
 }
 
-function kindName(item) {
+function mediaKind(item) {
   const marked = markFor(item);
-  const kind = marked.kind === 'scene' || marked.kind === 'playlist' ? marked.kind
+  return marked.kind === 'scene' || marked.kind === 'playlist' ? marked.kind
     : marked.audioOnly || marked.playAsAudio ? 'audio' : marked.kind;
-  return (mediaIcons[kind] || mediaIcons.video)[0];
+}
+
+function kindName(item) {
+  return (mediaIcons[mediaKind(item)] || mediaIcons.video)[0];
 }
 
 function mediaKindIcon(item) {
-  const marked = markFor(item);
-  const kind = marked.kind === 'scene' || marked.kind === 'playlist' ? marked.kind
-    : marked.audioOnly || marked.playAsAudio ? 'audio' : marked.kind;
-  const [label, outline] = mediaIcons[kind] || mediaIcons.video;
+  const [label, outline] = mediaIcons[mediaKind(item)] || mediaIcons.video;
   const namespace = 'http://www.w3.org/2000/svg';
   const icon = document.createElementNS(namespace, 'svg');
   icon.setAttribute('class', 'media-kind');
@@ -148,12 +168,14 @@ function setKindLine(node, item, line) {
 }
 
 document.addEventListener('contextmenu', (event) => {
+  if (event.target.id === 'guest-link') return;
   if (event.target.closest('input, textarea')) return;
   event.preventDefault();
 });
 
 function showPair(message = '') {
   closePopup();
+  if (guestDialog.open) guestDialog.close();
   pair.hidden = false;
   app.hidden = true;
   document.querySelector('#pair-error').textContent = message;
@@ -182,7 +204,12 @@ async function submitCode(code) {
   try {
     const result = await command('/api/pair', { code });
     setToken(result.token);
+    filesSignature = downloadsSignature = '';
     showApp();
+    if (!routed) {
+      routed = true;
+      showPage('queue');
+    }
     link?.restart();
     history.replaceState({}, '', `${location.pathname}${location.hash}`);
   } catch (err) {
@@ -226,22 +253,22 @@ function mountDigits() {
   inputs[0].focus();
 }
 
-let uploadWhere = 'queue';
+let uploadToFiles = false;
 
-async function uploadFile(input) {
+async function uploadFile(input, libraryOnly) {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
   const body = new FormData();
   body.append('file', file);
-  if (uploadWhere === 'files') body.append('libraryOnly', 'true');
+  if (libraryOnly) body.append('libraryOnly', 'true');
   note('');
   const token = localStorage.getItem('hearth.token');
   try {
     const response = await fetch('/api/upload', { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) note(data.error || 'Upload failed.');
-    else if (uploadWhere !== 'files') showPage('queue');
+    else if (!libraryOnly) showPage('queue');
   } catch {
     note('Upload failed.');
   }
@@ -268,9 +295,9 @@ function letter(item) {
 }
 
 function thumb(item) {
-  const url = artUrl(item);
+  const url = artUrl(item, { small: true });
   if (!url) return h('span', { class: 'ph', 'aria-hidden': 'true' }, letter(item));
-  const image = h('img', { class: 'thumb', src: url, alt: '' });
+  const image = h('img', { class: 'thumb', src: url, alt: '', loading: 'lazy', decoding: 'async' });
   image.addEventListener('error', () => {
     image.replaceWith(h('span', { class: 'ph', 'aria-hidden': 'true' }, letter(item)));
   });
@@ -552,7 +579,8 @@ function itemActions(item, owner, current) {
   if (owner && owner !== GLOBAL_SCREENSAVERS && (item.screensaver || !item.audioOnly)) {
     more.push(popupAction(item.screensaver ? 'Move to playlist items' : 'Move to screensavers', () => patch({ screensaver: !item.screensaver })));
   }
-  if (item.status === 'failed' || item.download === 'failed') more.push(popupAction('Retry', () => command('/api/items/retry', { id: item.id })));
+  if (item.status === 'failed') more.push(popupAction('Retry', () => command('/api/items/retry', { id: item.id })));
+  else if (item.download === 'failed') more.push(popupAction('Retry download', () => command('/api/downloads/retry', { id: item.id })));
   more.push(h('div', { class: 'popup-timing' }, timing(item)));
   more.push(popupAction('Remove', () => openDialog({
     title: 'Remove item?', copy: item.title, label: 'Remove', danger: true,
@@ -631,7 +659,7 @@ function swipeWrap(className, children, { next, remove, nextLabel = 'Next' } = {
   };
   face.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
-    if (event.target.closest('.repeat, .play-list, input, select, textarea')) return;
+    if (event.target.closest('.repeat, .play-list, .queue-grip, input, select, textarea')) return;
     if (openSwipe && openSwipe.face !== face) closeOpenSwipe();
     startX = event.clientX;
     startY = event.clientY;
@@ -754,7 +782,7 @@ function row(item, owner = null, playbackOnly = false, entries = []) {
   const current = item.id === state.nowPlayingId && !state.holdClock;
   const pinned = Boolean(item.screensaver && owner && saverPickFor(owner) === `item:${item.id}`);
   const hasRepeat = !playbackOnly && item.kind === 'video' && !item.screensaver;
-  const waiting = current && !item.playable && item.status !== 'failed';
+  const waiting = current && !item.playable && item.status !== 'failed' && item.download !== 'canceled';
   const line = meta(item, { fetching: !waiting });
   const status = pinned ? 'Playing' : waiting ? 'Fetching' : current && !item.playable ? 'Unavailable' : current && state.paused ? 'Paused' : '';
   const classes = ['item', playbackOnly && 'playback-row', (current || pinned) && 'current-item', hasRepeat && 'has-repeat', item.screensaver && 'saver-row'].filter(Boolean).join(' ');
@@ -767,7 +795,9 @@ function row(item, owner = null, playbackOnly = false, entries = []) {
       'aria-pressed': choosesScene ? String(pinned) : null,
       click: choosesScene ? () => chooseSaver(owner, `item:${item.id}`) : item.screensaver ? null : () => {
         if (current) command('/api/transport', { action: 'toggle' }).catch((error) => { note(error.message); });
-        else if (item.playable) command('/api/play', { id: item.id }).catch((error) => { note(error.message); });
+        else if (item.playable || (item.kind === 'video' && ['pending', 'downloading'].includes(item.download))) {
+          command('/api/play', { id: item.id }).catch((error) => { note(error.message); });
+        }
         else note(item.error || 'Not ready yet.');
       },
     },
@@ -800,6 +830,105 @@ function queueMoveActions(id, entries) {
     index > 0 ? popupAction('Move earlier', () => command('/api/queue/entry', { id, action: 'up' })) : null,
     index < entries.length - 1 ? popupAction('Move later', () => command('/api/queue/entry', { id, action: 'down' })) : null,
   ].filter(Boolean);
+}
+
+const queueList = document.querySelector('#queue-list');
+const queuePage = document.querySelector('#page-queue');
+let cancelQueueDrag = null;
+
+function queueGrip(id, title, entries) {
+  const handle = popupButton(`Move ${title}`, () => queueMoveActions(id, entries), 'queue-grip');
+  handle.replaceChildren(document.querySelector('#queue-grip-icon').content.cloneNode(true));
+  let suppressClick = false;
+  handle.addEventListener('click', (event) => {
+    if (suppressClick && event.detail) event.stopImmediatePropagation();
+  }, true);
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || cancelQueueDrag) return;
+    suppressClick = false;
+    const idOfPointer = event.pointerId;
+    const source = handle.closest('[data-queue-entry]');
+    const rows = [...queueList.querySelectorAll('[data-queue-entry]')];
+    const bounds = queueList.getBoundingClientRect();
+    const startY = event.clientY;
+    let pointerX = event.clientX;
+    let pointerY = startY;
+    let frame = 0;
+    let target = null;
+    let placement = null;
+
+    const updateTarget = () => {
+      if (target) delete target.dataset.drop;
+      target = null;
+      const viewport = queuePage.getBoundingClientRect();
+      if (pointerX < bounds.left - 16 || pointerX > bounds.right + 16 ||
+          pointerY < viewport.top || pointerY > viewport.bottom) return;
+      for (const row of rows) {
+        const box = row.getBoundingClientRect();
+        if (pointerY < box.top + box.height / 2) {
+          target = row;
+          placement = 'before';
+          break;
+        }
+      }
+      if (!target) {
+        target = rows.at(-1);
+        placement = 'after';
+      }
+      if (target === source) target = null;
+      if (target) target.dataset.drop = placement;
+    };
+    const scroll = () => {
+      const viewport = queuePage.getBoundingClientRect();
+      const dock = document.querySelector('.dock-wrap').getBoundingClientRect();
+      const upper = viewport.top + 52;
+      const lower = dock.top - 52;
+      if (pointerX >= bounds.left - 16 && pointerX <= bounds.right + 16) {
+        if (pointerY < upper) queuePage.scrollTop -= Math.min(16, (upper - pointerY) / 3);
+        else if (pointerY > lower) queuePage.scrollTop += Math.min(16, (pointerY - lower) / 3);
+      }
+      updateTarget();
+      frame = requestAnimationFrame(scroll);
+    };
+    const move = (moveEvent) => {
+      if (moveEvent.pointerId !== idOfPointer) return;
+      pointerX = moveEvent.clientX;
+      pointerY = moveEvent.clientY;
+      if (!suppressClick && Math.abs(pointerY - startY) < 8) return;
+      if (!suppressClick) {
+        suppressClick = true;
+        closePopup();
+        closeOpenSwipe();
+        source.classList.add('queue-dragging');
+        frame = requestAnimationFrame(scroll);
+      }
+      updateTarget();
+    };
+    const finish = (endEvent) => {
+      if (endEvent && endEvent.pointerId !== idOfPointer) return;
+      const drop = endEvent?.type === 'pointerup' && target;
+      cancelAnimationFrame(frame);
+      if (target) delete target.dataset.drop;
+      source.classList.remove('queue-dragging');
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', finish);
+      handle.removeEventListener('pointercancel', finish);
+      handle.removeEventListener('lostpointercapture', finish);
+      if (handle.hasPointerCapture(idOfPointer)) handle.releasePointerCapture(idOfPointer);
+      cancelQueueDrag = null;
+      if (drop) {
+        command('/api/queue/entry', { id, action: 'place', targetId: drop.dataset.queueEntry, placement })
+          .catch((error) => note(error.message));
+      }
+    };
+    cancelQueueDrag = finish;
+    handle.setPointerCapture(idOfPointer);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('pointercancel', finish);
+    handle.addEventListener('lostpointercapture', finish);
+  });
+  return handle;
 }
 
 function queueGroupRow(items, entries) {
@@ -839,20 +968,54 @@ function destinationItems(target) {
   return (playlist?.items || []).filter((item) => Boolean(item.screensaver) === Boolean(target.screensaver));
 }
 
+function mediaFilters(searchLabel, onChange) {
+  const search = h('input', {
+    class: 'field', type: 'search', placeholder: searchLabel, 'aria-label': searchLabel,
+    input: onChange,
+    keydown: (event) => { if (event.key === 'Enter') event.preventDefault(); },
+  });
+  const kinds = [
+    ['', 'All types'], ['video', 'Video'], ['audio', 'Audio'],
+    ['image', 'Photos'], ['slides', 'Decks'], ['html', 'Web pages'],
+  ];
+  const type = h('select', {
+    class: 'field', 'aria-label': 'Media type', change: onChange,
+  }, kinds.map(([value, label]) => h('option', { value }, label)));
+  return {
+    node: h('div', { class: 'media-filters' }, search, type),
+    search,
+    reset() { search.value = ''; type.value = ''; },
+    get active() { return Boolean(search.value.trim() || type.value); },
+    matches(title, kind) {
+      return (!type.value || kind === type.value) &&
+        (title || 'Untitled').toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase());
+    },
+  };
+}
+
+const addFilter = mediaFilters('Search saved media', paintAddPicks);
+const addLink = document.querySelector('#add-link');
+const addLibraryPanel = document.querySelector('#add-library-panel');
+const addQueueOptions = document.querySelector('#add-queue-options');
+const addLibraryButton = document.querySelector('#add-library');
+const addBack = document.querySelector('#add-back');
+document.querySelector('#add-filter').append(addFilter.node);
+
 function paintAddPicks() {
-  if (!addTarget || !addDialog.open) return;
+  if (!addTarget || !addDialog.open || addLibraryPanel.hidden) return;
   const present = new Set(destinationItems(addTarget).map((item) => item.mediaKey || item.id));
   const seen = new Set();
   const take = (item) => {
     const key = item.mediaKey || item.id;
-    if (!item.playable || seen.has(key) || present.has(key)) return false;
+    if (!item.playable || seen.has(key) || present.has(key) || !addFilter.matches(item.title, mediaKind(item))) return false;
     if (addTarget.screensaver && item.audioOnly) return false;
     seen.add(key);
     return true;
   };
   const groups = [];
   if (!addTarget.playlistId) {
-    const playlists = state.playlists.filter((playlist) => playlist.items.some((item) => !item.screensaver && item.playable));
+    const playlists = state.playlists.filter((playlist) => addFilter.matches(playlist.name, 'playlist') &&
+      playlist.items.some((item) => !item.screensaver && item.playable));
     if (playlists.length) {
       groups.push(['Playlists', playlists.map((playlist) => ({
         name: playlist.name,
@@ -901,10 +1064,23 @@ function paintAddPicks() {
   }, h('strong', {}, choice.name), choice.detail ? h('span', {}, choice.detail) : null);
   addPicks.replaceChildren(...(groups.length
     ? groups.map(([label, choices]) => h('section', { class: 'add-group' }, h('h3', {}, label), ...choices.map(pick)))
-    : [h('p', { class: 'empty' }, addLinkRow.hidden ? 'Nothing saved yet.' : 'Nothing else to choose. Paste a link above.')]));
+    : [h('p', { class: 'empty' }, addFilter.active ? 'No matching saved media.' : 'No saved media available to add.')]));
 }
 
-const addLinkRow = document.querySelector('#add-link');
+function showAddLibrary(show) {
+  document.querySelector('#add-title').textContent = show ? 'Choose from Library' : addTarget.title;
+  addLink.hidden = show;
+  addQueueOptions.hidden = show;
+  addLibraryPanel.hidden = !show;
+  addBack.hidden = !show;
+  addError.hidden = true;
+  if (show) {
+    paintAddPicks();
+    addFilter.search.focus();
+  } else {
+    addLibraryButton.focus();
+  }
+}
 
 function openAdd(target) {
   if (!state) return;
@@ -912,31 +1088,43 @@ function openAdd(target) {
   addTarget = target;
   document.querySelector('#add-title').textContent = target.title;
   addUrl.value = '';
-  addLinkRow.hidden = !target.playlistId;
+  addLink.hidden = false;
+  addQueueOptions.hidden = Boolean(target.playlistId);
+  addLibraryPanel.hidden = !target.playlistId;
+  addBack.hidden = true;
   addListButton.hidden = true;
   addError.hidden = true;
+  addFilter.reset();
   addDialog.showModal();
   paintAddPicks();
-  if (addLinkRow.hidden) document.querySelector('#add-close').focus();
-  else addUrl.focus();
+  if (target.playlistId) addUrl.focus();
+  else document.querySelector('#add-close').focus();
 }
 
-addDialog.addEventListener('close', () => { addTarget = null; });
+function openQueueAdd() {
+  openAdd({ playlistId: null, screensaver: false, title: 'Add to queue' });
+}
+
+addDialog.addEventListener('close', () => { if (!addDialog.open) addTarget = null; });
 document.querySelector('#add-close').addEventListener('click', () => addDialog.close());
+addLibraryButton.addEventListener('click', () => showAddLibrary(true));
+addBack.addEventListener('click', () => showAddLibrary(false));
+document.querySelector('#add-upload').addEventListener('click', () => chooseUpload(false));
 addUrl.addEventListener('input', () => {
   addListButton.hidden = !/[?&]list=/.test(addUrl.value);
   addError.hidden = true;
 });
 document.querySelector('#add-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (!addTarget || addLinkRow.hidden) return;
+  if (!addTarget || addLink.hidden) return;
   const url = addUrl.value.trim();
   if (!url) {
     addError.textContent = 'Paste a link first.';
     addError.hidden = false;
     return;
   }
-  const buttons = [...event.currentTarget.querySelectorAll('button')];
+  const target = addTarget;
+  const buttons = [...addLink.querySelectorAll('button'), ...addQueueOptions.querySelectorAll('button')];
   for (const button of buttons) button.disabled = true;
   addError.hidden = true;
   try {
@@ -944,21 +1132,27 @@ document.querySelector('#add-form').addEventListener('submit', async (event) => 
       url,
       kind: event.submitter === addListButton ? 'video' : 'auto',
       playlist: event.submitter === addListButton,
-      playlistId: addTarget.playlistId,
-      screensaver: Boolean(addTarget.screensaver),
+      playlistId: target.playlistId,
+      screensaver: Boolean(target.screensaver),
     });
-    addUrl.value = '';
-    addListButton.hidden = true;
+    if (addTarget !== target || !addDialog.open) return;
     if (result.duplicate) {
       addError.textContent = 'Already in this list.';
       addError.hidden = false;
+    } else if (!target.playlistId) {
+      addDialog.close();
+    } else {
+      addUrl.value = '';
+      addListButton.hidden = true;
     }
   } catch (error) {
-    addError.textContent = error.message;
-    addError.hidden = false;
+    if (addTarget === target && addDialog.open) {
+      addError.textContent = error.message;
+      addError.hidden = false;
+    }
   } finally {
     for (const button of buttons) button.disabled = false;
-    addUrl.focus();
+    if (addTarget === target && addDialog.open) addUrl.focus();
   }
 });
 
@@ -1151,8 +1345,53 @@ for (const name of ['playback', 'schedule']) {
     }
   });
 }
-document.querySelector('#queue-upload').addEventListener('click', () => openUpload('queue'));
-document.querySelector('#queue-add').addEventListener('click', () => openAdd({ playlistId: null, screensaver: false, title: 'Add to queue' }));
+document.querySelector('#queue-add').addEventListener('click', openQueueAdd);
+const guestDialog = document.querySelector('#guest-dialog');
+const guestInvitation = document.querySelector('#guest-invitation');
+const guestStatus = document.querySelector('#guest-status');
+const guestEnd = document.querySelector('#guest-end');
+const guestOpen = document.querySelector('#guest-open');
+const guestLink = document.querySelector('#guest-link');
+
+guestOpen.addEventListener('click', async () => {
+  closePopup();
+  guestInvitation.hidden = true;
+  guestEnd.hidden = true;
+  guestStatus.textContent = 'Preparing the guest invitation…';
+  guestDialog.showModal();
+  guestOpen.disabled = true;
+  try {
+    const invite = await command('/api/guest/invite');
+    if (!guestDialog.open) return;
+    document.querySelector('#guest-qr').src = invite.qr;
+    guestLink.value = invite.url;
+    const time = new Date(invite.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    document.querySelector('#guest-expires').textContent = `Available until ${time}.`;
+    guestInvitation.hidden = false;
+    guestEnd.hidden = false;
+    guestStatus.textContent = '';
+  } catch (error) {
+    guestStatus.textContent = error.message;
+  } finally {
+    guestOpen.disabled = false;
+  }
+});
+guestLink.addEventListener('focus', () => guestLink.select());
+document.querySelector('#guest-close').addEventListener('click', () => guestDialog.close());
+guestEnd.addEventListener('click', async () => {
+  guestEnd.disabled = true;
+  guestOpen.disabled = true;
+  try {
+    await command('/api/guest/end');
+    guestDialog.close();
+  } catch (error) {
+    guestStatus.textContent = error.message;
+  } finally {
+    guestEnd.disabled = false;
+    guestOpen.disabled = false;
+    if (!guestDialog.open) guestOpen.focus();
+  }
+});
 document.querySelector('#queue-save').addEventListener('click', () => openDialog({
   title: 'Save as playlist', value: 'Untitled playlist', fieldLabel: 'Playlist name', label: 'Save',
   submit: async (name) => {
@@ -1194,9 +1433,17 @@ function paintQueue() {
     if (item.queueGroupId && previous?.[0].queueGroupId === item.queueGroupId) previous.push(item);
     else entries.push([item]);
   }
-  document.querySelector('#queue-list').replaceChildren(
-    items.length ? h('ol', { class: 'list' }, ...entries.map((entry) => entry[0].queueGroupId
-      ? queueGroupRow(entry, entries) : row(entry[0], null, false, entries)))
+  cancelQueueDrag?.();
+  queueList.replaceChildren(
+    items.length ? h('ol', { class: 'list' }, ...entries.map((entry) => {
+      const [first] = entry;
+      const card = first.queueGroupId ? queueGroupRow(entry, entries) : row(first, null, false, entries);
+      if (entries.length > 1) {
+        card.dataset.queueEntry = first.id;
+        card.querySelector('.swipe-face').append(queueGrip(first.id, first.queuePlaylistName || first.title, entries));
+      }
+      return card;
+    }))
       : h('p', { class: onTv.hidden ? 'empty screen-empty' : 'empty' }, onTv.hidden ? 'Nothing queued.' : 'Nothing else queued.'),
   );
   const extra = [];
@@ -1230,6 +1477,10 @@ function paintLibrary() {
   }
   if (libraryTab === 'files') {
     paintFiles(browser);
+    return;
+  }
+  if (libraryTab === 'downloads') {
+    paintDownloads(browser);
     return;
   }
   const playlist = state.playlists.find(({ id }) => id === openId);
@@ -1313,16 +1564,21 @@ const uploadUrl = document.querySelector('#upload-url');
 const uploadList = document.querySelector('#upload-list');
 const uploadError = document.querySelector('#upload-error');
 const uploadInput = document.querySelector('#upload-input');
+let saveDownloadOnly = false;
 
-function openUpload(where = 'queue') {
+function openFilesAdd({ downloadOnly = false } = {}) {
   closePopup();
   closeOpenSwipe();
-  uploadWhere = where === 'files' ? 'files' : 'queue';
-  document.querySelector('#upload-title').textContent = uploadWhere === 'files' ? 'Add to Files' : 'Add to queue';
-  document.querySelector('#upload-help').textContent = uploadWhere === 'files'
-    ? 'Paste a link, or upload a file from this phone. It stays in Files until you play it.'
-    : 'Paste a YouTube link, or upload a file from this phone. It goes on the queue.';
   uploadUrl.value = '';
+  saveDownloadOnly = downloadOnly;
+  document.querySelector('#upload-title').textContent = downloadOnly ? 'Save a link' : 'Add to Files';
+  document.querySelector('#upload-submit').textContent = downloadOnly ? 'Save' : 'Fetch';
+  uploadUrl.placeholder = downloadOnly ? 'Paste a media link' : 'YouTube or a page link';
+  document.querySelector('#upload-help').textContent = downloadOnly
+    ? 'Save media from a link for playback on the Mac.'
+    : 'Paste a link, or upload a file from this phone. It stays in Files until you play it.';
+  document.querySelector('#upload-or').hidden = downloadOnly;
+  document.querySelector('#upload-file').hidden = downloadOnly;
   uploadList.hidden = true;
   uploadError.hidden = true;
   uploadDialog.showModal();
@@ -1334,12 +1590,16 @@ uploadUrl.addEventListener('input', () => {
   uploadError.hidden = true;
 });
 document.querySelector('#upload-close').addEventListener('click', () => uploadDialog.close());
-document.querySelector('#upload-file').addEventListener('click', () => uploadInput.click());
+function chooseUpload(libraryOnly) {
+  uploadToFiles = libraryOnly;
+  uploadInput.click();
+}
+
+document.querySelector('#upload-file').addEventListener('click', () => chooseUpload(true));
 uploadInput.addEventListener('change', () => {
-  const chosen = uploadInput.files?.[0];
-  if (!chosen) return;
-  uploadDialog.close();
-  uploadFile(uploadInput);
+  if (!uploadInput.files?.length) return;
+  (uploadToFiles ? uploadDialog : addDialog).close();
+  uploadFile(uploadInput, uploadToFiles);
 });
 document.querySelector('#upload-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -1353,18 +1613,17 @@ document.querySelector('#upload-form').addEventListener('submit', async (event) 
   for (const button of buttons) button.disabled = true;
   uploadError.hidden = true;
   try {
-    const files = uploadWhere === 'files';
-    const result = await command(files ? '/api/library/link' : '/api/queue', {
+    const result = await command('/api/library/link', {
       url,
       playlist: event.submitter === uploadList,
+      downloadOnly: saveDownloadOnly,
     });
     if (result.duplicate) {
-      uploadError.textContent = files ? 'Already in Files.' : 'Already in the queue.';
+      uploadError.textContent = 'Already in Files.';
       uploadError.hidden = false;
       return;
     }
     uploadDialog.close();
-    if (!files) showPage('queue');
   } catch (error) {
     uploadError.textContent = error.message;
     uploadError.hidden = false;
@@ -1384,9 +1643,9 @@ function playSaved(item) {
 }
 
 function mediaPreview(item) {
-  const url = artUrl(item);
+  const url = artUrl(item, { small: true });
   if (!url) return h('span', { class: 'preview preview-mark', 'aria-hidden': 'true' }, mediaKindIcon(markFor(item)));
-  return h('span', { class: 'preview', 'aria-hidden': 'true' }, h('img', { src: url, alt: '' }));
+  return h('span', { class: 'preview', 'aria-hidden': 'true' }, h('img', { src: url, alt: '', loading: 'lazy', decoding: 'async' }));
 }
 
 function assetRow(item) {
@@ -1423,12 +1682,113 @@ function fileSection(title, items) {
     h('ul', { class: 'list asset-list' }, ...items.map(assetRow)));
 }
 
+const filesFilter = mediaFilters('Search files', paintFileResults);
+const fileResults = h('div');
+let filesSignature = '';
+
+function paintFileResults() {
+  const matches = (item) => filesFilter.matches(item.title, mediaKind(item));
+  const sections = [
+    fileSection('Uploaded', state.uploads.filter(matches)),
+    fileSection('Saved from links', state.downloads.filter(matches)),
+  ].filter(Boolean);
+  fileResults.replaceChildren(...(sections.length ? sections : [
+    h('p', { class: 'empty' }, filesFilter.active ? 'No matching files.' : 'No files yet.'),
+  ]));
+}
+
 function paintFiles(browser) {
-  browser.replaceChildren(...[
-    action('Add', () => openUpload('files'), 'pill primary'),
-    fileSection('Uploaded', state.uploads),
-    fileSection('Saved from links', state.downloads),
-  ].filter(Boolean));
+  if (fileResults.parentNode !== browser) {
+    browser.replaceChildren(action('Add', () => openFilesAdd(), 'pill primary'), filesFilter.node, fileResults);
+  }
+  const next = JSON.stringify([state.uploads.map(pack), state.downloads.map(pack)]);
+  if (next !== filesSignature) {
+    filesSignature = next;
+    paintFileResults();
+  }
+}
+
+const downloadResults = h('div');
+let downloadsSignature = '';
+
+function downloadRows() {
+  const media = new Map();
+  for (const item of [...state.downloads, ...itemsById.values()]) {
+    if (!item.sourceUrl || item.kind === 'html') continue;
+    const key = item.mediaKey || item.id;
+    if (!media.has(key)) media.set(key, item);
+  }
+  return [...media.values()];
+}
+
+function formatSize(bytes) {
+  if (!Number.isFinite(bytes)) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+
+function downloadStatus(item) {
+  if (item.download === 'done') return formatSize(item.fileSize) || 'Saved on this Mac';
+  if (item.download === 'downloading') return `Saving · ${Math.round((item.progress || 0) * 100)}%`;
+  if (item.download === 'canceled') return 'Canceled';
+  if (item.download === 'failed') return item.downloadError || item.error || 'Couldn’t save a copy.';
+  if (item.download === 'skipped') return item.downloadError || item.error || 'No saved copy';
+  return item.status === 'resolving' ? 'Preparing' : 'Waiting to save';
+}
+
+function downloadRow(item) {
+  const saving = item.download === 'downloading';
+  const canCancel = saving || item.download === 'pending';
+  const label = canCancel ? 'Cancel' : 'Retry';
+  return h('li', { class: 'download-row' },
+    thumb(item),
+    h('div', { class: 'copy' },
+      h('p', { class: 'row-title' }, item.title),
+      h('p', { class: 'meta', 'data-download-status': item.id }, downloadStatus(item)),
+      saving ? h('progress', { max: 1, value: item.progress || 0, 'aria-label': `Saving ${item.title}` }) : null),
+    item.download === 'done' ? null : h('button', {
+      class: 'pill', type: 'button', 'aria-label': `${label} download for ${item.title}`,
+      click: async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          await command(canCancel ? '/api/downloads/cancel' : '/api/downloads/retry', { id: item.id });
+        } catch (error) {
+          note(error.message);
+        } finally {
+          button.disabled = false;
+        }
+      },
+    }, label),
+  );
+}
+
+function paintDownloads(browser) {
+  if (downloadResults.parentNode !== browser) {
+    browser.replaceChildren(action('Save a link', () => openFilesAdd({ downloadOnly: true }), 'pill primary'), downloadResults);
+  }
+  const items = downloadRows();
+  const signature = JSON.stringify([state.diskLow, items.map(pack)]);
+  if (signature === downloadsSignature) return;
+  downloadsSignature = signature;
+  const active = [];
+  const attention = [];
+  const saved = [];
+  for (const item of items) {
+    if (item.download === 'done' && item.fileName) saved.push(item);
+    else if (item.download === 'pending' || item.download === 'downloading') active.push(item);
+    else attention.push(item);
+  }
+  const sections = [['In progress', active], ['Needs attention', attention], ['Saved on this Mac', saved]];
+  downloadResults.replaceChildren(
+    ...(state.diskLow ? [h('p', { class: 'error', role: 'status' }, 'The Mac is low on space. Free up space, then retry a download.')] : []),
+    ...(items.length ? sections.filter(([, list]) => list.length).map(([label, list]) => h('section', { class: 'file-section' },
+      h('h2', {}, label),
+      h('ul', { class: 'list download-list' }, ...list.map(downloadRow))))
+      : [h('p', { class: 'empty' }, 'No downloads yet.')]),
+  );
 }
 
 function playPlaylistButton(playlist, compact = false) {
@@ -1601,6 +1961,17 @@ function setPlayButton(button, paused) {
 }
 
 function paintRoom() {
+  const quiet = state.quietHours;
+  const quietSignature = JSON.stringify(quiet ?? null);
+  if (quietSignature !== quietHoursSignature) {
+    quietHoursSignature = quietSignature;
+    quietHoursEnabled.checked = Boolean(quiet);
+    quietHoursTimes.hidden = !quiet;
+    if (quiet) {
+      quietHoursStart.value = quiet.start;
+      quietHoursEnd.value = quiet.end;
+    }
+  }
   if (document.activeElement !== placeInput) placeInput.value = state.place?.name || '';
   const cookies = document.querySelector('#cookies');
   const wifi = document.querySelector('#wifi-name');
@@ -1713,16 +2084,10 @@ function paint() {
 function paintLive() {
   if (!state) return;
   const current = findItem(state.nowPlayingId);
-  for (const node of document.querySelectorAll('[data-progress]')) {
-    const item = findItem(node.getAttribute('data-progress'));
-    if (!item) continue;
-    const badge = node.closest('.item')?.querySelector('.row-status')?.textContent === 'Fetching';
-    const line = meta(item, { fetching: !badge });
-    if (node.textContent !== line) node.textContent = line;
-  }
   const playing = Boolean(current && !state.holdClock);
   const mini = document.querySelector('#mini');
-  mini.hidden = !playing || page === 'now';
+  quietHoursBanner.hidden = !state.blackoutActive;
+  mini.hidden = !playing || page === 'now' || state.blackoutActive;
   const paused = !playing || state.paused;
   setPlayButton(document.querySelector('#toggle'), paused);
   setPlayButton(document.querySelector('#mini-toggle'), state.paused);
@@ -1778,31 +2143,54 @@ function setChecked(input, value) {
 }
 
 function patchListedProgress(entries) {
-  const byId = new Map();
-  for (const entry of entries) byId.set(entry.id, entry.progress);
-  const visit = (item) => {
-    if (!item || !byId.has(item.id)) return;
-    item.progress = byId.get(item.id);
+  const changed = new Set();
+  for (const { id, progress } of entries) {
+    const item = findItem(id);
+    if (!item || item.download === 'canceled') continue;
+    item.progress = progress;
     item.download = 'downloading';
-  };
-  for (const item of state.items) visit(item);
-  for (const item of state.screensavers) visit(item);
-  for (const item of state.uploads) visit(item);
-  for (const item of state.downloads) visit(item);
-  for (const slot of state.schedule) visit(slot.item);
-  for (const playlist of state.playlists) for (const item of playlist.items) visit(item);
+    changed.add(id);
+  }
+  for (const node of document.querySelectorAll('[data-progress], [data-download-status]')) {
+    const id = node.dataset.progress || node.dataset.downloadStatus;
+    if (!changed.has(id)) continue;
+    const item = findItem(id);
+    if (node.dataset.downloadStatus) {
+      node.textContent = downloadStatus(item);
+      const progress = node.parentNode.querySelector('progress');
+      if (progress) progress.value = item.progress;
+    } else {
+      const fetching = node.closest('.item')?.querySelector('.row-status')?.textContent !== 'Fetching';
+      const line = meta(item, { fetching });
+      if (node.textContent !== line) node.textContent = line;
+    }
+  }
 }
 
 function applyProgress(data) {
-  if (!state || data?.playNonce !== state.playNonce || data.nowPlayingId !== state.nowPlayingId) return;
-  if (Number.isFinite(Number(data.position))) state.position = Math.max(0, Number(data.position));
-  if (Number.isFinite(Number(data.duration))) state.duration = Math.max(0, Number(data.duration));
+  if (!state) return;
+  if (data?.playNonce === state.playNonce && data.nowPlayingId === state.nowPlayingId) {
+    if (Number.isFinite(Number(data.position))) state.position = Math.max(0, Number(data.position));
+    if (Number.isFinite(Number(data.duration))) state.duration = Math.max(0, Number(data.duration));
+  }
   if (data.downloads?.length) patchListedProgress(data.downloads);
   paintLive();
 }
 
 function apply(next) {
   if (!next) return;
+  const updatedProgress = [];
+  if (state !== next) {
+    const items = [...next.items, ...next.screensavers, ...next.uploads, ...next.downloads,
+      ...next.schedule.flatMap(({ item }) => item ? [item] : []),
+      ...next.playlists.flatMap((playlist) => playlist.items)];
+    for (const item of items) {
+      if (item.download === 'downloading' && item.progress !== itemsById.get(item.id)?.progress) {
+        updatedProgress.push(item);
+      }
+    }
+    itemsById = new Map(items.map((item) => [item.id, item]));
+  }
   state = next;
   showApp();
   if (!routed) {
@@ -1814,19 +2202,73 @@ function apply(next) {
     signature = nextSign;
     paint();
   }
+  if (updatedProgress.length) patchListedProgress(updatedProgress);
   paintLive();
 }
 
-function setOnline(status) {
-  const node = document.querySelector('#link');
-  node.classList.toggle('on', status === true);
-  document.querySelector('#link-label').textContent = status === true ? 'Connected' : 'Reconnecting';
-  document.querySelector('[data-tab="room"]').classList.toggle('offline', status !== true);
-  if (status === 'auth') {
-    setToken('');
-    showPair('That phone was signed out.');
+function paintConnection() {
+  const connected = connectionStatus === 'connected';
+  const offline = connectionStatus === 'offline' || connectionStatus === 'retrying';
+  const label = connected ? (state?.hostName ? `Connected to ${state.hostName}` : 'Connected')
+    : connectionStatus === 'retrying' ? 'Reconnecting…' : offline ? 'Connection lost' : 'Connecting…';
+  if (linkLabel.textContent !== label) linkLabel.textContent = label;
+  linkStatus.classList.toggle('on', connected);
+  linkStatus.classList.toggle('offline', offline);
+  linkDetails.hidden = !offline;
+  roomTab.classList.toggle('offline', offline);
+  document.querySelector('#room-offline').hidden = !offline;
+  roomPage.classList.toggle('awaiting-state', !state);
+  if (offline) {
+    linkLastSeen.hidden = !lastSeen;
+    document.querySelector('#link-unseen').hidden = Boolean(lastSeen);
+    if (lastSeen) {
+      const when = new Date(lastSeen);
+      linkLastSeen.dateTime = when.toISOString();
+      linkLastSeen.textContent = seenFormat.format(when);
+    }
   }
 }
+
+function forgetConnection() {
+  setToken('');
+  localStorage.removeItem(seenKey);
+  savedSeen = lastSeen = 0;
+  connectionStatus = 'connecting';
+  state = null;
+  itemsById.clear();
+  filesSignature = downloadsSignature = '';
+  signature = '';
+  paintConnection();
+}
+
+function setOnline(status) {
+  if (status === 'auth') {
+    forgetConnection();
+    showPair('That phone was signed out.');
+    return;
+  }
+  if (status === true) {
+    lastSeen = Date.now();
+    if (connectionStatus !== 'connected' || lastSeen - savedSeen >= 10_000) {
+      localStorage.setItem(seenKey, String(lastSeen));
+      savedSeen = lastSeen;
+    }
+    connectionStatus = 'connected';
+  } else {
+    connectionStatus = 'offline';
+    if (!state && getToken()) {
+      showApp();
+      showPage('room');
+    }
+  }
+  paintConnection();
+}
+
+linkRetry.addEventListener('click', () => {
+  connectionStatus = 'retrying';
+  paintConnection();
+  link?.restart();
+});
 
 mountDigits();
 showPage(routed ? location.hash.slice(1) : 'queue');
@@ -1847,7 +2289,7 @@ for (const button of document.querySelectorAll('[data-tab]')) {
 document.querySelector('#go-queue').addEventListener('click', () => {
   routed = true;
   showPage('queue');
-  openUpload();
+  openQueueAdd();
 });
 document.querySelector('#mini-open').addEventListener('click', () => { routed = true; showPage('now'); });
 document.querySelector('#prev').addEventListener('click', () => command('/api/transport', { action: 'previous' }));
@@ -1874,6 +2316,33 @@ document.querySelector('#loop').addEventListener('change', (event) => command('/
 document.querySelector('#login').addEventListener('change', (event) => command('/api/settings', { openAtLogin: event.target.checked }));
 document.querySelector('#full').addEventListener('change', (event) => command('/api/window', { fullscreen: event.target.checked }));
 document.querySelector('#units').addEventListener('change', (event) => command('/api/settings', { units: event.target.checked ? 'f' : 'c' }));
+quietHoursEnabled.addEventListener('change', () => { quietHoursTimes.hidden = !quietHoursEnabled.checked; });
+document.querySelector('#quiet-hours-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const save = document.querySelector('#quiet-hours-save');
+  save.disabled = true;
+  quietHoursStatus.textContent = '';
+  try {
+    const quietHours = quietHoursEnabled.checked ? { start: quietHoursStart.value, end: quietHoursEnd.value } : null;
+    await command('/api/settings', { quietHours });
+    quietHoursStatus.textContent = quietHours ? 'Quiet hours saved.' : 'Quiet hours turned off.';
+  } catch (error) {
+    quietHoursStatus.textContent = error.message;
+  } finally {
+    save.disabled = false;
+  }
+});
+document.querySelector('#quiet-hours-wake').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await command('/api/quiet-hours/wake');
+  } catch (error) {
+    note(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 document.querySelector('#cookies').addEventListener('change', (event) => command('/api/settings', { cookies: event.target.value }));
 document.querySelector('#wifi-name').addEventListener('change', (event) => {
   command('/api/settings', { wifiName: event.target.value }).catch((error) => { note(error.message); });
@@ -1889,7 +2358,7 @@ document.querySelector('#forget').addEventListener('click', () => {
     danger: true,
     submit: async () => {
       await command('/api/session/forget');
-      setToken('');
+      forgetConnection();
       showPair();
       link?.restart();
     },

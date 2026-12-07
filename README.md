@@ -71,15 +71,21 @@ Queue looping is on by default. Tap the loop icon on the item row or in **Now** 
 
 During audio, the TV shows the track title, artist, and elapsed and total time in the top-right corner. To use a music video as the audio track, open its actions on the phone and select **Play as audio**.
 
-**Queue → Playback** shows what is on the TV, then anything else waiting in the queue. **Add** pastes a link or chooses a saved playlist or file. Use the action menu to move an entry earlier or later, or to set how long it stays on screen. Additions leave the original playlists alone.
+**Queue → Playback** shows what is on the TV, then anything else waiting in the queue. Tap **Add** to paste a link, upload a file, or choose a saved playlist or file. Drag the handle to reorder an item or a whole playlist. Tap the handle or use the action menu to move an entry earlier or later. The action menu also lets you set how long an item stays on screen. Additions leave the original playlists alone.
+
+Tap **Guest QR** in Queue to invite someone on the same network. They can scan the code on your phone to add links without interrupting playback. The invite expires after an hour, or sooner if you tap **End guest access**. Playback controls, the Library, and Room settings require regular pairing.
 
 In **Queue → Schedule**, add a start time, end time, and content for each daily slot. Times follow the TV computer’s clock. An end time earlier than the start runs into the next day. Slots can touch but cannot overlap. A slot can loop until its end, when the next slot takes over or the TV goes idle.
 
-Use **Library → Files** to upload a file or to find videos and audio Hearth has saved. **Uploaded** holds files from the phone. **Saved from links** holds what Hearth downloaded. Upload lives only on this page. Use **Add to…** on a file to put it in the queue, a playlist, or a screensaver rotation.
+In **Room → Quiet hours**, turn on **Daily blackout** and set a start and end time. Overnight windows such as 23:00–07:00 are supported. Hearth pauses playback and blacks out the TV while keeping the computer awake so the phone remote stays connected. Tap **Wake now** to end the current blackout early. Hearth plays the active scheduled slot when the blackout ends, or resumes interrupted playback when no slot takes over.
+
+On macOS, the display can sleep according to system settings during Quiet hours. Hearth requests display wake at the end of the blackout. For unattended operation, use a dedicated Mac with its session kept unlocked. If macOS locks the session, its Lock Screen requires an unlock before Hearth is visible again.
+
+Use **Library → Files** to save media for later. **Uploaded** holds files from the phone. **Saved from links** holds what Hearth downloaded. Search by title or filter by media type here or when choosing saved media for the queue. Use **Add to…** on a file to put it in the queue, a playlist, or a screensaver rotation.
 
 In **Library → Playlists**, open a playlist and use **Add** to paste a link or choose a file. Choose **Screensavers** for visuals shown during audio from that playlist. Use **Library → Screensavers** for the rotation when the TV is idle. Screensaver videos play muted. Five built-in scenes play when a screensaver list is empty, and **Use** adds one to that list.
 
-If the TV computer runs out of room for saved media, **Room** reports it. Free space in **Library → Files** to resume saving copies.
+Use **Library → Downloads** on your phone to see what’s saving, what needs attention, and what’s already on the Mac. You can save a new link, cancel a copy in progress, or retry a failed copy. Canceling or failing to save a copy leaves an available stream playing. Hearth can prepare another video for playback while a copy saves in the background. If the Mac is low on space, free space in **Library → Files**, then retry in **Downloads**.
 
 Open an item’s action menu to set how long it stays on screen. Set **Seconds on screen** for pictures and pages. For a page that should stay up during regular playback, select **Hold on screen**. For a deck, set **Seconds per slide** and use **Slide overrides** for individual slides. For audio and video, set **Limit in seconds** or leave the field blank to play the full item.
 

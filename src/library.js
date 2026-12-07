@@ -15,7 +15,7 @@ const DOWNLOADS = 'downloads';
 
 function copyMedia(item, screensaver = false) {
   return blankItem({ ...item, id: createId(), mediaKey: item.mediaKey, screensaver,
-    queueGroupId: null, queuePlaylistId: null, queuePlaylistName: null, addedAt: Date.now() });
+    guestQueued: false, queueGroupId: null, queuePlaylistId: null, queuePlaylistName: null, addedAt: Date.now() });
 }
 
 function collectMedia(items, include) {
@@ -84,6 +84,7 @@ export function blankItem(fields = {}) {
     download: fields.download || 'pending',
     progress: Number(fields.progress) || 0,
     error: fields.error || null,
+    downloadError: fields.downloadError || null,
     fileName: fields.fileName || null,
     sourceFile: fields.sourceFile || null,
     thumbName: fields.thumbName || null,
@@ -93,6 +94,7 @@ export function blankItem(fields = {}) {
     queueGroupId: fields.queueGroupId || null,
     queuePlaylistId: fields.queuePlaylistId || null,
     queuePlaylistName: fields.queuePlaylistName || null,
+    guestQueued: Boolean(fields.guestQueued),
     screensaver: Boolean(fields.screensaver),
     streamUrl: fields.streamUrl || null,
     streamAt: fields.streamAt || null,
@@ -113,6 +115,9 @@ export class Library extends EventEmitter {
     this.schedule = [];
     this.scheduleWindow = null;
     this.scheduleOwnsPlayback = false;
+    this.quietHours = null;
+    this.quietHoursOverride = null;
+    this.blackoutActive = false;
     this.tokens = [];
     this.code = createCode();
     this.loop = true;
@@ -126,6 +131,7 @@ export class Library extends EventEmitter {
     this.saverPick = null;
     this.screenId = null;
     this.nowPlayingId = null;
+    this.requestedPlayId = null;
     this.paused = true;
     this.holdClock = true;
     this.showClock = false;
@@ -191,6 +197,8 @@ export class Library extends EventEmitter {
       .map((slot) => ({ ...slot, item: reviveItem(slot.item) })) : [];
     this.scheduleWindow = typeof raw.scheduleWindow === 'string' ? raw.scheduleWindow : null;
     this.scheduleOwnsPlayback = Boolean(raw.scheduleOwnsPlayback);
+    this.quietHours = validQuietHours(raw.quietHours);
+    this.quietHoursOverride = this.quietHours && typeof raw.quietHoursOverride === 'string' ? raw.quietHoursOverride : null;
     this.tokens = Array.isArray(raw.tokens) ? raw.tokens.filter((entry) => entry && typeof entry.token === 'string').slice(-24) : [];
     if (this.screenId && !this.playlists.some(({ id }) => id === this.screenId) &&
       !this.schedule.some(({ id, item }) => item && id === this.screenId)) this.screenId = null;
@@ -228,6 +236,8 @@ export class Library extends EventEmitter {
       schedule: this.schedule,
       scheduleWindow: this.scheduleWindow,
       scheduleOwnsPlayback: this.scheduleOwnsPlayback,
+      quietHours: this.quietHours,
+      quietHoursOverride: this.quietHoursOverride,
       playlists: this.playlists,
       tokens: this.tokens,
     };
@@ -371,10 +381,35 @@ export class Library extends EventEmitter {
     this.scheduleOwnsPlayback = false;
   }
 
+  quietHoursOccurrence(now) {
+    return this.quietHours && scheduleOccurrence([{ id: 'quiet-hours', ...this.quietHours }], now);
+  }
+
+  wakeFromBlackout(now = new Date()) {
+    const occurrence = this.quietHoursOccurrence(now);
+    if (!occurrence || this.quietHoursOverride === occurrence.key) return;
+    this.quietHoursOverride = occurrence.key;
+    this.tickSchedule(now);
+    this.queuePersist();
+  }
+
   tickSchedule(now = new Date()) {
+    const quiet = this.quietHoursOccurrence(now);
+    const blackout = Boolean(quiet && quiet.key !== this.quietHoursOverride);
+    const wasBlackout = this.blackoutActive;
+    this.blackoutActive = blackout;
+    if (blackout !== wasBlackout) this.emit('blackout', blackout);
+    if (blackout) {
+      if (!wasBlackout) this.changed();
+      return;
+    }
     const occurrence = scheduleOccurrence(this.schedule, now);
     const key = occurrence?.key || null;
-    if (key === this.scheduleWindow && (key || !this.scheduleOwnsPlayback)) return;
+    if (key === this.scheduleWindow && (key || !this.scheduleOwnsPlayback) &&
+        !(wasBlackout && occurrence && !this.scheduleOwnsPlayback)) {
+      if (wasBlackout) this.changed();
+      return;
+    }
     const owned = this.scheduleOwnsPlayback;
     this.scheduleWindow = key;
     this.scheduleOwnsPlayback = Boolean(occurrence);
@@ -402,10 +437,10 @@ export class Library extends EventEmitter {
     return this.allItems().some((item) => (item.mediaKey || item.id) === mediaKey);
   }
 
-  nextWork() {
-    const active = new Set(this.activeList());
-    const ranked = [...this.allItems()].sort((a, b) => Number(active.has(b)) - Number(active.has(a)));
-    return ranked.find(needsWork) || null;
+  nextWork(accepts) {
+    const current = this.find(this.nowPlayingId)?.item;
+    if (current && accepts(current)) return current;
+    return this.activeList().find(accepts) || this.allItems().find(accepts) || null;
   }
 
   pushItem(playlistId, item) {
@@ -420,12 +455,12 @@ export class Library extends EventEmitter {
     if (item.screensaver && item.audioOnly) throw httpError('Choose a video or another item with a picture.', 400);
     const existing = list.find((entry) => !entry.queueGroupId && entry.screensaver === item.screensaver &&
       (entry.mediaKey === item.mediaKey || (item.sourceUrl && entry.sourceUrl === item.sourceUrl)));
+    const showNow = !item.guestQueued && !item.screensaver && playlistId === this.screenId;
     if (existing) {
-      if (!existing.screensaver && playlistId === this.screenId) this.play(existing.id);
+      if (showNow) this.play(existing.id);
       return { item: existing, duplicate: true };
     }
     list.push(item);
-    const showNow = !item.screensaver && playlistId === this.screenId;
     if (showNow) {
       this.holdClock = false;
       if (!this.nowPlayingId) {
@@ -439,7 +474,7 @@ export class Library extends EventEmitter {
     return { item, duplicate: false };
   }
 
-  addLink({ playlistId = null, url, kind = 'auto', title, playlist = false, screensaver = false } = {}) {
+  addLink({ playlistId = null, url, kind = 'auto', title, playlist = false, screensaver = false, guestQueued = false } = {}) {
     const sourceUrl = canonicalUrl(url);
     if (!sourceUrl) throw httpError('Paste a link first.', 400);
     const decided = kind === 'video' || kind === 'html' || kind === 'image' || kind === 'slides' ? kind : classifyUrl(sourceUrl);
@@ -451,6 +486,7 @@ export class Library extends EventEmitter {
       download: decided === 'html' ? 'skipped' : 'pending',
       hold: decided === 'html',
       screensaver,
+      guestQueued,
     });
     item.forcePlaylist = Boolean(playlist);
     const result = this.pushItem(playlistId, item);
@@ -458,26 +494,29 @@ export class Library extends EventEmitter {
     return result;
   }
 
-  addLibraryLink({ url, playlist = false } = {}) {
+  addLibraryLink({ url, playlist = false, downloadOnly = false } = {}) {
     const sourceUrl = canonicalUrl(url);
     if (!sourceUrl) throw httpError('Paste a link first.', 400);
     const existing = this.downloads.find((entry) => entry.sourceUrl === sourceUrl);
-    if (existing) return { item: existing, duplicate: true };
-    const decided = classifyUrl(sourceUrl);
     const shared = this.allItems().find((entry) => entry.sourceUrl === sourceUrl);
-    const ready = shared && isPlayable(shared);
+    const decided = shared?.kind || classifyUrl(sourceUrl);
+    if (downloadOnly && decided === 'html') throw httpError('Choose a video, audio, picture, or deck link to save.', 400);
+    if (existing) return { item: existing, duplicate: true };
     const item = blankItem({
       kind: decided,
       mediaKey: shared?.mediaKey,
       sourceUrl,
       title: shared?.title || placeholderTitle(sourceUrl),
       author: shared?.author || '',
-      status: ready ? shared.status : (decided === 'html' ? 'ready' : 'queued'),
-      download: shared?.download === 'done' ? 'done' : (decided === 'html' ? 'skipped' : 'pending'),
+      status: shared?.status || (decided === 'html' ? 'ready' : 'queued'),
+      download: shared?.download || (decided === 'html' ? 'skipped' : 'pending'),
+      progress: shared?.progress,
+      error: shared?.error,
+      downloadError: shared?.downloadError,
       fileName: shared?.fileName || null,
       thumbName: shared?.thumbName || null,
-      streamUrl: ready ? shared.streamUrl : null,
-      streamAt: ready ? shared.streamAt : null,
+      streamUrl: shared?.streamUrl,
+      streamAt: shared?.streamAt,
       duration: shared?.duration ?? null,
       audioOnly: Boolean(shared?.audioOnly),
       hold: decided === 'html',
@@ -696,6 +735,21 @@ export class Library extends EventEmitter {
     this.changed();
   }
 
+  placeQueueEntry(id, targetId, placement) {
+    if (placement !== 'before' && placement !== 'after') throw httpError('Unknown queue placement.', 400);
+    const entries = this.queueEntries();
+    const source = entries.findIndex((entry) => entry[0].id === id);
+    const target = entries.find((entry) => entry[0].id === targetId);
+    if (source < 0 || !target) throw httpError('The queue changed. Try moving the item again.', 409);
+    if (entries[source] === target) return;
+    const [entry] = entries.splice(source, 1);
+    const index = entries.indexOf(target) + (placement === 'after' ? 1 : 0);
+    if (source === index) return;
+    entries.splice(index, 0, entry);
+    this.items = entries.flat();
+    this.changed();
+  }
+
   removeQueueGroup(id) {
     const group = this.items.find((item) => item.id === id)?.queueGroupId;
     if (!group) return;
@@ -723,13 +777,15 @@ export class Library extends EventEmitter {
   replaceWithMany(id, specs) {
     const found = this.find(id);
     if (!found) return [];
-    const created = specs.slice(0, MAX_PLAYLIST).map((spec) => blankItem({
+    const limit = found.item.guestQueued ? Math.min(MAX_PLAYLIST, MAX_ITEMS - found.list.items.length + 1) : MAX_PLAYLIST;
+    const created = specs.slice(0, limit).map((spec) => blankItem({
       kind: 'video',
       sourceUrl: spec.sourceUrl,
       title: spec.title || placeholderTitle(spec.sourceUrl),
       status: 'queued',
-      download: 'pending',
+      download: found.item.download === 'canceled' ? 'canceled' : 'pending',
       screensaver: found.item.screensaver,
+      guestQueued: found.item.guestQueued,
       queueGroupId: found.item.queueGroupId,
       queuePlaylistId: found.item.queuePlaylistId,
       queuePlaylistName: found.item.queuePlaylistName,
@@ -770,7 +826,7 @@ export class Library extends EventEmitter {
 
   setProgress(id, progress) {
     const found = this.find(id);
-    if (!found) return;
+    if (!found || found.item.download === 'canceled') return;
     const mediaKey = found.item.mediaKey || found.item.id;
     const value = Math.max(0, Math.min(1, progress));
     let moved = false;
@@ -935,12 +991,33 @@ export class Library extends EventEmitter {
       item.status = item.kind === 'html' ? 'ready' : 'queued';
       item.download = item.kind === 'html' ? 'skipped' : 'pending';
       item.error = null;
+      item.downloadError = null;
       item.progress = 0;
       item.attempts = 0;
       item.streamUrl = null;
     }
     this.changed();
     this.emit('work');
+  }
+
+  cancelDownload(id) {
+    const item = this.find(id)?.item;
+    if (!item?.sourceUrl || item.kind === 'html') throw httpError('That download is unavailable.', 404);
+    if (item.download !== 'pending' && item.download !== 'downloading') return;
+    this.update(id, { download: 'canceled', downloadError: null, progress: 0 });
+    this.emit('download-canceled', item.mediaKey);
+  }
+
+  retryDownload(id) {
+    const item = this.find(id)?.item;
+    if (!item?.sourceUrl || item.kind === 'html') throw httpError('That download is unavailable.', 404);
+    if (!['canceled', 'failed', 'skipped'].includes(item.download)) return;
+    if (item.kind === 'video' && item.streamUrl && item.status === 'ready') {
+      this.update(id, { download: 'pending', downloadError: null, error: null, progress: 0, attempts: 0 });
+      this.emit('work');
+    } else {
+      this.retry(id);
+    }
   }
 
   notePlayable(id) {
@@ -950,20 +1027,23 @@ export class Library extends EventEmitter {
     const mediaKey = found.item.mediaKey || found.item.id;
     const item = this.activeList().find((entry) => !entry.screensaver && (entry.mediaKey || entry.id) === mediaKey);
     if (!item || !isPlayable(item)) return;
+    if (item.guestQueued && this.nowPlayingId !== item.id) return;
     if (!this.nowPlayingId || this.nowPlayingId === item.id) {
       if (!this.nowPlayingId) this.play(item.id);
       return;
     }
     const current = this.find(this.nowPlayingId)?.item;
+    if (current?.id === this.requestedPlayId && current.status !== 'failed') return;
     if (!current || !isPlayable(current)) this.play(item.id);
   }
 
-  play(id) {
+  play(id, { requested = false } = {}) {
     const found = this.find(id);
     if (!found || found.item.screensaver || found.list.id === UPLOADS || found.list.id === DOWNLOADS) return;
     const owner = this.playlists.find((playlist) => playlist.items === found.list.items);
     this.screenId = owner?.id || this.schedule.find((slot) => slot.item?.id === id)?.id || null;
     const same = this.nowPlayingId === id;
+    if (requested || !same) this.requestedPlayId = requested ? id : null;
     this.nowPlayingId = id;
     this.paused = false;
     this.holdClock = false;
@@ -976,6 +1056,7 @@ export class Library extends EventEmitter {
       this.playNonce += 1;
     }
     this.changed();
+    this.emit('work');
   }
 
   showQueue() {
@@ -1080,6 +1161,7 @@ export class Library extends EventEmitter {
   }
 
   transport(action, extra = {}) {
+    if (this.blackoutActive && (action === 'tick' || action === 'ended')) return;
     if (action === 'pause') {
       this.paused = true;
       this.changed();
@@ -1160,7 +1242,14 @@ export class Library extends EventEmitter {
     this.changed();
   }
 
-  setSettings(patch) {
+  setSettings(patch, now = new Date()) {
+    if ('quietHours' in patch) {
+      const quiet = validQuietHours(patch.quietHours);
+      if (patch.quietHours !== null && !quiet) throw httpError('Choose different start and end times for Quiet hours.', 400);
+      if (quiet?.start !== this.quietHours?.start || quiet?.end !== this.quietHours?.end) this.quietHoursOverride = null;
+      this.quietHours = quiet;
+      this.tickSchedule(now);
+    }
     if (typeof patch.loop === 'boolean') this.loop = patch.loop;
     if (typeof patch.openAtLogin === 'boolean') this.openAtLogin = patch.openAtLogin;
     if ((patch.units === 'c' || patch.units === 'f') && patch.units !== this.units) {
@@ -1226,6 +1315,7 @@ export class Library extends EventEmitter {
       download: item.download,
       progress: item.progress || 0,
       error: item.error,
+      ...(item.downloadError ? { downloadError: item.downloadError } : {}),
       audioOnly: item.audioOnly,
       playAsAudio: item.playAsAudio,
       repeat: item.repeat,
@@ -1246,6 +1336,8 @@ export class Library extends EventEmitter {
       schedule: this.schedule.map(({ item, ...slot }) => ({ ...slot, item: item ? present(item) : null })),
       activeScheduleId: this.scheduleOwnsPlayback ? this.scheduleWindow?.split(':')[0] : null,
       scheduleTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      quietHours: this.quietHours,
+      blackoutActive: this.blackoutActive,
       openAtLogin: this.openAtLogin,
       volume: this.volume,
       units: this.units,
@@ -1256,7 +1348,7 @@ export class Library extends EventEmitter {
       saverPick: this.saverPick,
       screenId: this.screenId,
       nowPlayingId: this.nowPlayingId,
-      paused: this.paused,
+      paused: this.paused || this.blackoutActive,
       holdClock: this.holdClock,
       showClock: this.showClock,
       position: this.position,
@@ -1277,6 +1369,11 @@ export class Library extends EventEmitter {
       })),
     };
   }
+}
+
+function validQuietHours(value) {
+  if (!value || scheduleMinute(value.start) === null || scheduleMinute(value.end) === null || value.start === value.end) return null;
+  return { start: value.start, end: value.end };
 }
 
 function reviveList(value, limit = MAX_ITEMS) {
@@ -1311,19 +1408,11 @@ function reviveItem(value) {
     !sceneById(item.mediaKey.slice(6))) return null;
   if (item.status === 'resolving') item.status = 'queued';
   if (item.download === 'downloading') item.download = 'pending';
-  if (!item.streamAt || Date.now() - item.streamAt > STREAM_TTL) item.streamUrl = null;
-  return item;
-}
-
-function needsWork(item) {
-  if (!item || item.status === 'failed') return false;
-  if (item.kind === 'html') return false;
-  if (item.kind === 'video') {
-    if (item.status === 'queued' || item.status === 'resolving') return true;
-    if (item.download === 'pending') return true;
-    return false;
+  if (!item.streamAt || Date.now() - item.streamAt > STREAM_TTL) {
+    if (item.streamUrl && item.download === 'pending' && item.status === 'ready') item.status = 'queued';
+    item.streamUrl = null;
   }
-  return item.status === 'queued' || item.download === 'pending';
+  return item;
 }
 
 function clampVolume(value) {

@@ -245,11 +245,61 @@ test('a failed copy leaves a playing stream on screen', async () => {
   });
   const { item } = library.addLink({ url: 'https://www.youtube.com/watch?v=abcdefghijk' });
   try {
-    await waitFor(() => item.download === 'skipped');
+    await waitFor(() => item.download === 'failed');
     assert.equal(item.status, 'ready');
     assert.equal(item.error, null);
+    assert.equal(item.downloadError, 'The picture and sound could not be saved together.');
     assert.equal(item.streamUrl, 'https://cdn.example/hymn.mp4');
     assert.equal(isPlayable(item), true);
+  } finally {
+    ingest.stop();
+    await library.flush();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a new video resolves during another download and canceling a copy preserves its stream', async () => {
+  const { dir, library, mediaDir } = room();
+  const firstUrl = 'https://www.youtube.com/watch?v=aaaaaaaaaaa';
+  const nextUrl = 'https://www.youtube.com/watch?v=bbbbbbbbbbb';
+  let firstCopies = 0;
+  const ingest = new Ingest({
+    library, mediaDir, binary: '/fake/yt-dlp', ffmpeg: null, soffice: null,
+    run: async (_binary, args, { signal, onStdout }) => {
+      if (args.includes('--dump-single-json')) return { code: 0, stdout: '{"title":"Clip","vcodec":"avc1"}' };
+      if (args.includes('-g')) return { code: 0, stdout: 'https://cdn.example/clip.mp4\n' };
+      const file = args[args.indexOf('-o') + 1].replace('%(ext)s', 'mp4');
+      if (args.at(-1) === firstUrl && ++firstCopies === 1) {
+        fs.writeFileSync(`${file}.part`, 'partial');
+        onStdout('[download] 32.0%');
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+        onStdout('[download] 100.0%');
+        return { code: 1, stderr: 'Interrupted' };
+      }
+      assert.equal(fs.existsSync(`${file}.part`), false);
+      fs.writeFileSync(file, 'video');
+      return { code: 0, stdout: '' };
+    },
+  });
+  try {
+    const first = library.addLibraryLink({ url: firstUrl }).item;
+    await waitFor(() => first.progress === 0.32);
+    const next = library.addLink({ url: nextUrl }).item;
+    library.play(next.id, { requested: true });
+    await waitFor(() => isPlayable(next));
+    assert.equal(first.download, 'downloading');
+    const firstStream = first.streamUrl;
+    const alias = library.addLibraryItem(first.id, null, false).item;
+    library.cancelDownload(alias.id);
+    assert.equal(first.download, 'canceled');
+    assert.equal(alias.download, 'canceled');
+    assert.equal(isPlayable(first), true);
+    assert.equal(library.nowPlayingId, next.id);
+    library.retryDownload(first.id);
+    await waitFor(() => first.download === 'done');
+    assert.equal(first.streamUrl, firstStream);
+    assert.equal(alias.fileName, first.fileName);
+    assert.equal(firstCopies, 2);
   } finally {
     ingest.stop();
     await library.flush();

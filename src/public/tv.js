@@ -81,6 +81,7 @@ function currentItem() {
 }
 
 function chooseStage() {
+  if (state?.blackoutActive) return 'blackout';
   if (!state || state.holdClock) return 'saver';
   const item = currentItem();
   if (!item?.playable) return 'saver';
@@ -97,8 +98,29 @@ function chooseStage() {
 function apply(next) {
   if (!next) return;
   const wasPaused = Boolean(state?.paused || state?.holdClock);
-  const needsSetup = next.hasPairedPhone === false && state?.hasPairedPhone !== false;
+  const wasBlackout = Boolean(state?.blackoutActive);
+  const needsSetup = next.hasPairedPhone === false && (wasBlackout || state?.hasPairedPhone !== false);
   state = next;
+  document.body.classList.toggle('is-blackout', Boolean(next.blackoutActive));
+  if (next.blackoutActive) {
+    if (!wasBlackout) {
+      document.body.dataset.stage = 'blackout';
+      if (sheet.open) sheet.close();
+      overlayOpen = false;
+      overlay.hidden = true;
+      gate.hidden = true;
+      syncMedia('blackout');
+      ++mixToken;
+      mixing = false;
+      for (const video of players) video.pause();
+      for (const frame of frames) {
+        frame.removeAttribute('src');
+        delete frame.dataset.src;
+      }
+      syncScreensaver('blackout');
+    }
+    return;
+  }
   if (Number.isFinite(next.volume) && next.volume > 0) audible = next.volume;
   paintClock();
   if (needsSetup) showControls(true);
@@ -890,6 +912,10 @@ document.querySelector('#saver').addEventListener('pointerdown', (event) => {
 window.addEventListener('pointermove', poke);
 window.addEventListener('keydown', (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (state?.blackoutActive) {
+    if (event.key === 'Escape' && !event.repeat) command('/api/quiet-hours/wake').catch(() => {});
+    return;
+  }
   if (event.target instanceof HTMLInputElement) return;
   poke();
   const key = event.key.toLowerCase();
@@ -943,6 +969,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 setInterval(() => {
+  if (state?.blackoutActive) return;
   paintClock();
   if (state?.paused && pausedSince && Date.now() - pausedSince > 60_000 && !document.body.classList.contains('is-saver')) apply(state);
 }, 1000);

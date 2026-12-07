@@ -29,44 +29,63 @@ export async function command(path, body) {
 
 export function connect(onState, onStatus, onProgress) {
   let source;
+  let watchdog;
+  const stop = () => {
+    clearTimeout(watchdog);
+    source?.close();
+    source = null;
+  };
   const start = () => {
     const token = getToken();
-    source = new EventSource(`/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
-    source.addEventListener('state', (event) => {
+    const stream = new EventSource(`/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
+    source = stream;
+    let checking = false;
+    const seen = () => {
+      clearTimeout(watchdog);
+      // Let the browser reconnect first, then replace a stream that has gone silent.
+      watchdog = setTimeout(() => {
+        stop();
+        onStatus?.(false);
+        start();
+      }, 45_000);
       onStatus?.(true);
+    };
+    stream.addEventListener('state', (event) => {
+      if (source !== stream) return;
       onState(JSON.parse(event.data));
+      seen();
     });
-    source.addEventListener('progress', (event) => {
-      if (!onProgress) return;
+    stream.addEventListener('heartbeat', () => { if (source === stream) seen(); });
+    stream.addEventListener('progress', (event) => {
+      if (!onProgress || source !== stream) return;
       try {
         onProgress(JSON.parse(event.data));
       } catch { /* ignore a bad progress frame */ }
     });
-    source.onerror = async () => {
-      const token = getToken();
-      if (!token) {
-        source.close();
-        onStatus?.(false);
-        return;
-      }
+    stream.onerror = async () => {
+      if (source !== stream) return;
       onStatus?.(false);
+      if (!token || checking) return;
+      checking = true;
       try {
         const response = await fetch('/api/state', { headers: { Authorization: `Bearer ${token}` } });
-        if (response.status === 401) {
-          source.close();
+        if (response.status === 401 && source === stream && stream.readyState !== EventSource.OPEN) {
+          stop();
           onStatus?.('auth');
         }
-      } catch { /* the browser retries the stream */ }
+      } catch {
+        // The stream reconnects independently of this authorization check.
+      } finally {
+        checking = false;
+      }
     };
   };
   start();
   return {
     restart() {
-      source?.close();
+      stop();
       start();
     },
-    close() {
-      source?.close();
-    },
+    close: stop,
   };
 }

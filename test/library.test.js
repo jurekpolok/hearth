@@ -53,6 +53,30 @@ test('playlists and individual items keep their order in the quick queue', (t) =
   assert.equal(first.items.length, 2);
 });
 
+test('placing a queue entry moves the whole group and preserves the current playback', async (t) => {
+  const { lib, track } = fresh(t);
+  const playlist = lib.createPlaylist('Morning');
+  lib.addReady(playlist.id, { kind: 'html', title: 'One' });
+  lib.addReady(playlist.id, { kind: 'html', title: 'Two' });
+  lib.appendQueuePlaylist(playlist.id);
+  const group = lib.items[0].id;
+  const current = lib.items[1].id;
+  lib.play(current);
+  lib.addReady(null, { kind: 'html', title: 'Three' });
+  lib.addReady(null, { kind: 'html', title: 'Four' });
+  const last = lib.addReady(null, { kind: 'html', title: 'Five' }).item;
+
+  lib.placeQueueEntry(group, last.id, 'after');
+  assert.deepEqual(lib.items.map(({ title }) => title), ['Three', 'Four', 'Five', 'One', 'Two']);
+  assert.equal(lib.nowPlayingId, current);
+  assert.throws(() => lib.placeQueueEntry(group, 'removed', 'before'), { status: 409 });
+  lib.placeQueueEntry(last.id, lib.items[0].id, 'before');
+  await lib.flush();
+  const reopened = track(new Library(lib.file));
+  assert.deepEqual(reopened.items.map(({ title }) => title), ['Five', 'Three', 'Four', 'One', 'Two']);
+  assert.equal(reopened.nowPlayingId, current);
+});
+
 test('schedule loops a playlist, switches to a file at the boundary, and respects a manual stop', async (t) => {
   const { dir, lib, track } = fresh(t);
   const at = (hours, minutes, day = 5) => new Date(2030, 0, day, hours, minutes);
@@ -96,6 +120,61 @@ test('an overnight slot retains the same occurrence after midnight', (t) => {
   assert.equal(lib.playNonce, nonce);
   lib.tickSchedule(new Date(2030, 0, 2, 1));
   assert.equal(lib.holdClock, true);
+});
+
+test('quiet hours preserve the playhead and a phone wake lasts for the current overnight window', async (t) => {
+  const { lib, track } = fresh(t);
+  const at = (day, hours, minutes = 0) => new Date(2030, 0, day, hours, minutes);
+  const item = lib.addReady(null, { title: 'Evening', kind: 'video', fileName: 'media.mp4', download: 'done' }).item;
+  lib.seek(42);
+  const transitions = [];
+  lib.on('blackout', (active) => transitions.push(active));
+  lib.setSettings({ quietHours: { start: '23:00', end: '07:00' } }, at(5, 22));
+  assert.equal(lib.describe().blackoutActive, false);
+  lib.tickSchedule(at(5, 23));
+  assert.equal(lib.describe().paused, true);
+  lib.transport('tick', { position: 99, slideIndex: 0 });
+  lib.transport('ended');
+  assert.equal(lib.nowPlayingId, item.id);
+  assert.equal(lib.position, 42);
+  lib.wakeFromBlackout(at(5, 23, 30));
+  lib.tickSchedule(at(6, 1));
+  assert.equal(lib.describe().paused, false);
+  assert.deepEqual(transitions, [true, false]);
+
+  await lib.flush();
+  const reopened = track(new Library(lib.file));
+  reopened.tickSchedule(at(6, 6, 59));
+  assert.equal(reopened.blackoutActive, false);
+  reopened.tickSchedule(at(6, 23));
+  assert.equal(reopened.blackoutActive, true);
+  reopened.tickSchedule(at(7, 7));
+  assert.equal(reopened.describe().paused, false);
+  assert.equal(reopened.nowPlayingId, item.id);
+  assert.equal(reopened.position, 42);
+  assert.throws(() => reopened.setSettings({ quietHours: { start: '07:00', end: '07:00' } }), { status: 400 });
+});
+
+test('quiet hours skip overnight schedule slots and start the slot active at wake', (t) => {
+  const { lib } = fresh(t);
+  const at = (day, hours, minutes = 0) => new Date(2030, 0, day, hours, minutes);
+  const manual = lib.addReady(null, { kind: 'html', title: 'Evening' }).item;
+  const overnight = lib.createPlaylist('Overnight');
+  const breakfast = lib.createPlaylist('Breakfast');
+  lib.addReady(overnight.id, { kind: 'html', title: 'Overnight page' });
+  const morning = lib.addReady(breakfast.id, { kind: 'html', title: 'Breakfast page' }).item;
+  lib.saveSchedule({ start: '00:00', end: '05:00', playlistId: overnight.id }, at(5, 22));
+  lib.saveSchedule({ start: '06:30', end: '10:00', playlistId: breakfast.id }, at(5, 22));
+  lib.setSettings({ quietHours: { start: '23:00', end: '07:00' } }, at(5, 22));
+  lib.tickSchedule(at(5, 23));
+  lib.tickSchedule(at(6, 1));
+  lib.tickSchedule(at(6, 6, 45));
+  assert.equal(lib.nowPlayingId, manual.id);
+  assert.equal(lib.describe().activeScheduleId, null);
+  lib.tickSchedule(at(6, 7));
+  assert.equal(lib.nowPlayingId, morning.id);
+  assert.equal(lib.describe().activeScheduleId, lib.schedule[1].id);
+  assert.equal(lib.describe().paused, false);
 });
 
 test('library files are reusable and survive clearing the temporary queue', async (t) => {
