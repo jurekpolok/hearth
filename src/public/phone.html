@@ -79,8 +79,9 @@
       </section>
 
       <section id="page-queue" class="page">
-        <header class="page-head">
+        <header class="page-head queue-header">
           <h1>Queue</h1>
+          <button type="button" id="guest-open" class="pill">Guest QR</button>
         </header>
         <div class="pane-picker queue-tabs" role="group" aria-label="Queue views">
           <button type="button" id="queue-playback-tab" aria-pressed="true">Playback</button>
@@ -88,11 +89,9 @@
         </div>
         <div id="queue-playback">
           <div class="queue-add-actions">
-            <button type="button" class="icon-btn primary" id="queue-upload" aria-label="Upload" title="Upload">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 15.5V5.5M8.5 9 12 5.5 15.5 9M5 18.5h14"/></svg>
-            </button>
-            <button type="button" class="icon-btn" id="queue-add" aria-label="Add" title="Add">
+            <button type="button" class="pill primary" id="queue-add">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 5.5v13M5.5 12h13"/></svg>
+              Add
             </button>
             <button type="button" class="icon-btn" id="queue-save" hidden aria-label="Save as playlist" title="Save as playlist">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 7h10M4 12h8M4 17h6"/><path fill="currentColor" d="M15.2 9.8v8l5.4-4z"/></svg>
@@ -114,6 +113,7 @@
         <div id="library-tabs" class="pane-picker library-tabs" role="tablist" aria-label="Library">
           <button type="button" id="library-playlists" role="tab" aria-controls="browser" aria-selected="true" data-collection="playlists">Playlists</button>
           <button type="button" id="library-files" role="tab" aria-controls="browser" aria-selected="false" tabindex="-1" data-collection="files">Files</button>
+          <button type="button" id="library-downloads" role="tab" aria-controls="browser" aria-selected="false" tabindex="-1" data-collection="downloads">Downloads</button>
           <button type="button" id="library-screensavers" role="tab" aria-controls="browser" aria-selected="false" tabindex="-1" data-collection="screensavers">Screensavers</button>
         </div>
         <div id="browser" role="tabpanel" aria-labelledby="library-playlists"></div>
@@ -122,7 +122,14 @@
       <section id="page-room" class="page" hidden>
         <header class="page-head">
           <h1>Room</h1>
-          <p id="link" class="link"><span class="dot"></span><span id="link-label">Connecting</span></p>
+          <p id="link" class="link" role="status"><span class="dot" aria-hidden="true"></span><span id="link-label">Connecting</span></p>
+          <div id="link-details" hidden>
+            <dl>
+              <div><dt>Last seen</dt><dd><time id="link-last-seen" hidden></time><span id="link-unseen">No connection yet</span></dd></div>
+              <div><dt>Saved address</dt><dd id="link-address"></dd></div>
+            </dl>
+            <button type="button" id="link-retry" class="pill">Retry</button>
+          </div>
         </header>
         <p id="disk-note" class="quiet" role="status" hidden>Not enough free space to keep new copies. Videos will play from the network until you remove something in Files.</p>
         <div class="settings">
@@ -131,6 +138,17 @@
           <label class="switch">Full screen <input id="full" type="checkbox"></label>
           <label class="switch">Fahrenheit <input id="units" type="checkbox"></label>
         </div>
+        <form id="quiet-hours-form" aria-labelledby="quiet-hours-title">
+          <h2 id="quiet-hours-title">Quiet hours</h2>
+          <label class="switch">Daily blackout <input id="quiet-hours-enabled" type="checkbox"></label>
+          <div id="quiet-hours-times" hidden>
+            <label>Start <input class="field" id="quiet-hours-start" type="time" value="23:00"></label>
+            <label>End <input class="field" id="quiet-hours-end" type="time" value="07:00"></label>
+          </div>
+          <p class="meta" id="quiet-hours-help">Times use the TV computer’s clock. The display can sleep while Hearth stays available on your phone.</p>
+          <button class="pill" type="submit" id="quiet-hours-save">Save quiet hours</button>
+          <p id="quiet-hours-status" class="meta" role="status"></p>
+        </form>
         <div id="weather-place" class="stack">
           <label for="place">Weather location</label>
           <input id="place" class="field" type="search" placeholder="Search for a city" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="place-results">
@@ -158,6 +176,10 @@
     </div>
 
     <div class="dock-wrap">
+      <div id="quiet-hours-banner" class="mini" hidden>
+        <p class="meta" role="status">Quiet hours are active</p>
+        <button class="pill primary" type="button" id="quiet-hours-wake">Wake now</button>
+      </div>
       <div id="mini" class="mini" hidden>
         <button type="button" id="mini-open" class="mini-open">
           <img id="mini-art" alt="" hidden>
@@ -186,9 +208,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M4.5 8.5 12 5l7.5 3.5L12 12z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4.5 12 12 15.5 19.5 12M4.5 15.5 12 19l7.5-3.5"/></svg>
           <span>Library</span>
         </button>
-        <button type="button" class="offline" data-tab="room">
+        <button type="button" data-tab="room">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 8h9M16.5 8H20M4 16h4M11.5 16H20"/><circle cx="15" cy="8" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="16" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
           <span>Room</span>
+          <span id="room-offline" class="sr" hidden>Connection lost</span>
         </button>
       </nav>
     </div>
@@ -199,27 +222,55 @@
   <template id="icon-delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4.5 7h15M9.2 7V4.8h5.6V7M7.2 7l.7 12.2h8.2l.7-12.2"/></svg></template>
   <template id="icon-queue-next"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 7h11M4 12h8M4 17h6M16 16.5V8m0 0 2.6 2.6M16 8l-2.6 2.6"/></svg></template>
   <template id="queue-playlist-icon"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h8m3-2 5 3-5 3z"/></svg></template>
+  <template id="queue-grip-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M8 7h8M8 12h8M8 17h8"/></svg></template>
+  <dialog id="guest-dialog" class="form-dialog" aria-labelledby="guest-title">
+    <h2 id="guest-title">Guest QR</h2>
+    <p class="meta">Guests on the same network can scan to add links to the queue.</p>
+    <div id="guest-invitation" hidden>
+      <img id="guest-qr" alt="Scan to open the Hearth guest queue">
+      <label class="stack">Guest link
+        <input id="guest-link" class="field" type="text" readonly>
+      </label>
+      <p class="meta" id="guest-expires"></p>
+    </div>
+    <p id="guest-status" class="meta" role="status"></p>
+    <div class="dialog-actions">
+      <button class="pill" type="button" id="guest-end" hidden>End guest access</button>
+      <button class="pill" type="button" id="guest-close" autofocus>Close</button>
+    </div>
+  </dialog>
   <dialog id="add-dialog" class="form-dialog" aria-labelledby="add-title">
     <form id="add-form">
       <h2 id="add-title">Add</h2>
-      <div class="add" id="add-link">
-        <label class="grow"><span class="sr">Link</span>
-          <input id="add-url" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste a link" enterkeyhint="done">
-        </label>
-        <button type="submit" id="add-submit">Add</button>
+      <div id="add-link">
+        <label class="sr" for="add-url">Paste a link</label>
+        <div class="add">
+          <div class="grow">
+            <input id="add-url" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste a link" enterkeyhint="done">
+          </div>
+          <button type="submit" id="add-submit">Add link</button>
+        </div>
+        <button type="submit" class="pill" id="add-list" hidden>Add full playlist</button>
       </div>
-      <button type="submit" class="pill" id="add-list" hidden>Add full playlist</button>
+      <div id="add-queue-options" hidden>
+        <button class="pill" type="button" id="add-upload">Upload a file</button>
+        <button class="pill" type="button" id="add-library">Choose from Library</button>
+      </div>
       <p id="add-error" class="error" role="alert" hidden></p>
-      <div id="add-picks"></div>
+      <section id="add-library-panel" aria-label="Saved media" hidden>
+        <div id="add-filter"></div>
+        <div id="add-picks"></div>
+      </section>
       <div class="dialog-actions">
+        <button class="pill" type="button" id="add-back" hidden>Back</button>
         <button class="pill" type="button" id="add-close">Close</button>
       </div>
     </form>
   </dialog>
   <dialog id="upload-dialog" class="form-dialog" aria-labelledby="upload-title">
     <form id="upload-form">
-      <h2 id="upload-title">Add to queue</h2>
-      <p class="pane-help" id="upload-help">Paste a YouTube link, or upload a file from this phone. It goes on the queue.</p>
+      <h2 id="upload-title">Add to Files</h2>
+      <p class="pane-help" id="upload-help">Paste a link, or upload a file from this phone. It stays in Files until you play it.</p>
       <div class="add">
         <label class="grow"><span class="sr">Link</span>
           <input id="upload-url" type="text" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="YouTube or a page link" enterkeyhint="done">
@@ -228,14 +279,14 @@
       </div>
       <button type="submit" class="pill" id="upload-list" hidden>Fetch full playlist</button>
       <p id="upload-error" class="error" role="alert" hidden></p>
-      <p class="upload-or">or</p>
+      <p class="upload-or" id="upload-or">or</p>
       <button class="pill upload-file" type="button" id="upload-file">Upload a file</button>
-      <input id="upload-input" type="file" hidden accept=".mp4,.webm,.mov,.m4v,.mp3,.m4a,.wav,.ogg,.opus,.png,.jpg,.jpeg,.webp,.gif,.avif,.pdf,.ppt,.pptx,.html,.htm">
       <div class="dialog-actions">
         <button class="pill" type="button" id="upload-close">Close</button>
       </div>
     </form>
   </dialog>
+  <input id="upload-input" type="file" hidden accept=".mp4,.webm,.mov,.m4v,.mp3,.m4a,.wav,.ogg,.opus,.png,.jpg,.jpeg,.webp,.gif,.avif,.pdf,.ppt,.pptx,.html,.htm">
   <dialog id="phone-dialog" tabindex="-1" aria-labelledby="dialog-title">
     <form id="dialog-form">
       <h2 id="dialog-title"></h2>

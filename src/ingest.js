@@ -30,6 +30,8 @@ export class Ingest {
     this.fetchImpl = options.fetchImpl || fetch;
     this.onEngine = options.onEngine || (() => {});
     this.jobs = new Map();
+    this.thumbnails = new Map();
+    this.removedMedia = new Set();
     this.binDir = options.binDir || null;
     this.fetchBinary = options.fetchBinary || null;
     this.binary = options.binary || null;
@@ -39,12 +41,13 @@ export class Ingest {
     this.engineBrokenUntil = 0;
     this.engineDelay = 2000;
     this.stopping = false;
-    this.pumping = false;
-    this.again = false;
     this.library.on('removed', (id) => this.abort(id));
     this.library.on('media-drop', (key) => {
-      void removeDir(this.mediaDir, key);
+      this.thumbnails.delete(key);
+      if ([...this.jobs.values()].some(({ item }) => item.mediaKey === key)) this.removedMedia.add(key);
+      else void removeDir(this.mediaDir, key);
     });
+    this.library.on('download-canceled', (key) => this.cancelDownload(key));
     this.library.on('work', () => this.kick());
   }
 
@@ -124,80 +127,100 @@ export class Ingest {
   }
 
   kick() {
-    void this.pump();
-  }
-
-  abort(id) {
-    this.jobs.get(id)?.controller.abort();
-  }
-
-  async pump() {
     if (this.stopping) return;
-    if (this.pumping) {
-      this.again = true;
-      return;
-    }
-    this.pumping = true;
-    try {
-      do {
-        this.again = false;
-        if (Date.now() < this.engineBrokenUntil) break;
-        const item = this.library.nextWork();
-        if (!item || this.jobs.has(item.id)) break;
-        await this.process(item);
-      } while (!this.stopping && (this.again || this.library.nextWork()));
-    } finally {
-      this.pumping = false;
-      if (this.again && !this.stopping) this.kick();
-    }
-  }
-
-  async process(item) {
-    const controller = new AbortController();
-    let done;
-    const job = {
-      controller,
-      done: new Promise((resolve) => {
-        done = resolve;
-      }),
-    };
-    this.jobs.set(item.id, job);
-    try {
-      await this.runItem(item, controller.signal);
-    } finally {
-      this.jobs.delete(item.id);
-      done();
-    }
-  }
-
-  async runItem(item, signal) {
-    try {
-      if (item.kind === 'video') await this.video(item, signal);
-      else if (item.kind === 'image') await this.fetchImage(item, signal);
-      else if (item.kind === 'slides') await this.slides(item, signal);
-    } catch (error) {
-      if (this.stopping || signal.aborted) return;
-      const attempts = (item.attempts || 0) + 1;
-      if (attempts < 2) {
-        this.library.update(item.id, { attempts, status: 'queued', download: 'pending', error: null });
-        await sleep(1000);
-        return;
+    if (Date.now() >= this.engineBrokenUntil) {
+      if (!this.jobs.has('prepare')) {
+        const saving = this.jobs.get('save')?.item;
+        const item = this.library.nextWork((entry) => entry.mediaKey !== saving?.mediaKey && needsVideoPreparation(entry));
+        if (item) this.startJob('prepare', item, (signal) => this.prepareVideo(item, signal));
       }
-      this.library.update(item.id, {
-        status: 'failed',
-        download: 'failed',
-        attempts,
-        error: humanize(error.message || error),
+      if (!this.jobs.has('save')) {
+        const preparing = this.jobs.get('prepare')?.item;
+        const item = this.library.nextWork((entry) => entry.mediaKey !== preparing?.mediaKey && needsSaving(entry));
+        if (item) this.startJob('save', item, (signal) => this.saveItem(item, signal));
+      }
+    }
+    if (!this.jobs.has('thumbnail') && this.thumbnails.size) {
+      const [key, { item, url }] = this.thumbnails.entries().next().value;
+      this.thumbnails.delete(key);
+      this.startJob('thumbnail', item, async (signal) => {
+        const thumbName = await this.saveThumb(item, url, signal);
+        if (thumbName && !signal.aborted) this.library.update(item.id, { thumbName });
       });
     }
   }
 
-  async video(item, signal) {
+  abort(id) {
+    for (const job of this.jobs.values()) {
+      if (job.item.id === id) job.controller.abort();
+    }
+  }
+
+  cancelDownload(key) {
+    const job = this.jobs.get('save');
+    if (job?.item.mediaKey !== key) return;
+    job.canceled = true;
+    job.controller.abort();
+  }
+
+  startJob(lane, item, run) {
+    const controller = new AbortController();
+    const job = { item, controller, canceled: false };
+    this.jobs.set(lane, job);
+    void this.runJob(lane, job, run);
+  }
+
+  async runJob(lane, job, run) {
+    const { item, controller: { signal } } = job;
+    try {
+      await run(signal);
+    } catch (error) {
+      if (this.stopping || signal.aborted) return;
+      if (lane !== 'thumbnail') await this.handleFailure(lane, item, error);
+    } finally {
+      if (job.canceled && item.kind === 'video') clearPartialVideo(this.mediaDir, item);
+      this.jobs.delete(lane);
+      if (this.removedMedia.has(item.mediaKey) &&
+          ![...this.jobs.values()].some(({ item: entry }) => entry.mediaKey === item.mediaKey)) {
+        this.removedMedia.delete(item.mediaKey);
+        void removeDir(this.mediaDir, item.mediaKey);
+      }
+      this.kick();
+    }
+  }
+
+  async handleFailure(lane, item, error) {
+    const detail = humanize(error.message || error);
+    if (lane === 'save' && item.kind === 'video') {
+      this.library.update(item.id, {
+        status: item.streamUrl ? 'ready' : 'failed',
+        download: 'failed',
+        progress: 0,
+        error: item.streamUrl ? null : detail,
+        downloadError: detail,
+      });
+      return;
+    }
+    const attempts = (item.attempts || 0) + 1;
+    const canceled = item.download === 'canceled';
+    if (attempts < 2) {
+      this.library.update(item.id, { attempts, status: 'queued', download: canceled ? 'canceled' : 'pending', error: null });
+      await sleep(1000);
+      return;
+    }
+    this.library.update(item.id, { attempts, status: 'failed', download: canceled ? 'canceled' : 'failed', error: detail });
+  }
+
+  cookies() {
+    const file = this.library.cookies;
+    return file && !file.startsWith('-') && fs.existsSync(file) ? file : undefined;
+  }
+
+  async prepareVideo(item, signal) {
     const binary = await this.binaryOrNull();
-    if (!binary) return;
-    const cookiePath = this.library.cookies;
-    const cookies = cookiePath && !cookiePath.startsWith('-') && fs.existsSync(cookiePath) ? cookiePath : undefined;
-    if ((item.forcePlaylist || wantsPlaylist(item.sourceUrl)) && (item.status === 'queued' || item.status === 'resolving')) {
+    if (!binary || signal.aborted) return;
+    const cookies = this.cookies();
+    if (item.forcePlaylist || wantsPlaylist(item.sourceUrl)) {
       const listed = await this.run(binary, playlistArgs(item.sourceUrl, cookies), { signal });
       if (signal.aborted) return;
       if (listed.code !== 0) throw new Error(listed.stderr || 'The playlist did not open.');
@@ -211,72 +234,63 @@ export class Ingest {
         return;
       }
     }
-    if (item.status === 'queued' || item.status === 'resolving' || (!item.streamUrl && item.download !== 'done')) {
-      this.library.update(item.id, { status: 'resolving', error: null });
-      const meta = await this.run(binary, metaArgs(item.sourceUrl, cookies), { signal });
-      if (signal.aborted) return;
-      if (meta.code !== 0) throw new Error(meta.stderr || 'That link did not open.');
-      const data = parseJson(meta.stdout);
-      const audioOnly = !data.vcodec || data.vcodec === 'none';
-      let streamUrl = null;
-      const direct = await this.run(binary, streamArgs(item.sourceUrl, audioOnly, cookies), { signal });
-      if (direct.code === 0) {
-        streamUrl = direct.stdout.split('\n').map((line) => line.trim()).find((line) => line.startsWith('http')) || null;
-      }
-      const patch = {
-        status: 'ready',
-        title: data.title || item.title,
-        author: data.artist || data.uploader || data.channel || '',
-        duration: Number(data.duration) || null,
-        audioOnly,
-        streamUrl,
-        streamAt: streamUrl ? Date.now() : null,
-        error: null,
-      };
-      if (data.thumbnail) {
-        const thumbName = await this.saveThumb(item, data.thumbnail);
-        if (thumbName) patch.thumbName = thumbName;
-      }
-      this.library.update(item.id, patch);
+    this.library.update(item.id, { status: 'resolving', error: null });
+    const meta = await this.run(binary, metaArgs(item.sourceUrl, cookies), { signal });
+    if (signal.aborted) return;
+    if (meta.code !== 0) throw new Error(meta.stderr || 'That link did not open.');
+    const data = parseJson(meta.stdout);
+    const audioOnly = !data.vcodec || data.vcodec === 'none';
+    const direct = await this.run(binary, streamArgs(item.sourceUrl, audioOnly, cookies), { signal });
+    if (signal.aborted) return;
+    const streamUrl = direct.code === 0
+      ? direct.stdout.split('\n').map((line) => line.trim()).find((line) => line.startsWith('http')) || null
+      : null;
+    this.library.update(item.id, {
+      status: 'ready',
+      title: data.title || item.title,
+      author: data.artist || data.uploader || data.channel || '',
+      duration: Number(data.duration) || null,
+      audioOnly,
+      streamUrl,
+      streamAt: streamUrl ? Date.now() : null,
+      error: null,
+    });
+    if (data.thumbnail && !item.thumbName) this.thumbnails.set(item.mediaKey, { item, url: data.thumbnail });
+  }
+
+  async saveItem(item, signal) {
+    if (item.kind === 'video') {
+      const binary = await this.binaryOrNull();
+      if (!binary || signal.aborted) return;
+      this.library.update(item.id, { download: 'downloading' });
+      await this.downloadVideo(item, binary, signal, this.cookies());
+      return;
     }
-    if (item.download === 'done' && item.fileName) return;
-    await this.downloadVideo(item, binary, signal, cookies);
+    if (item.sourceUrl) this.library.update(item.id, { download: 'downloading' });
+    if (item.kind === 'image') await this.fetchImage(item, signal);
+    else if (item.kind === 'slides') await this.slides(item, signal);
   }
 
   async downloadVideo(item, binary, signal, cookies) {
     const dir = itemDir(this.mediaDir, item);
     const free = freeBytes(dir);
     if (free < MIN_FREE_BYTES) {
-      if (item.streamUrl) {
-        this.library.update(item.id, {
-          download: 'skipped',
-          error: 'Not enough free space to keep a copy. It will play from the network.',
-        });
-        return;
-      }
       throw new Error('Not enough free space to save this video.');
     }
     const output = path.join(dir, 'media.%(ext)s');
     const result = await this.run(binary, downloadArgs(item.sourceUrl, output, { ffmpeg: this.ffmpeg, cookies, audioOnly: item.audioOnly }), {
       signal,
       onStdout: (line) => {
+        if (signal.aborted) return;
         const progress = parseProgress(line);
         if (progress != null) this.library.setProgress(item.id, progress);
       },
     });
     if (signal.aborted) return;
-    if (result.code !== 0) {
-      const detail = result.stderr || 'The download stopped.';
-      // A failed copy must not take a video off the TV when it is already playing from the network.
-      if (item.streamUrl) {
-        this.library.update(item.id, { status: 'ready', download: 'skipped', progress: 0, error: null });
-        return;
-      }
-      throw new Error(detail);
-    }
+    if (result.code !== 0) throw new Error(result.stderr || 'The download stopped.');
     const fileName = fs.readdirSync(dir).find((name) => /^media\.[a-z0-9]+$/i.test(name) && !name.endsWith('.part'));
     if (!fileName) throw new Error('The file never arrived.');
-    this.library.update(item.id, { download: 'done', progress: 1, fileName, status: 'ready', error: null });
+    this.library.update(item.id, { download: 'done', progress: 1, fileName, status: 'ready', error: null, downloadError: null });
   }
 
   async fetchImage(item, signal) {
@@ -287,6 +301,7 @@ export class Ingest {
     const response = await this.fetchImpl(item.sourceUrl, { signal });
     if (!response.ok) throw new Error(`The picture didn't download (${response.status}).`);
     const buffer = Buffer.from(await response.arrayBuffer());
+    if (signal.aborted) return;
     const sniffed = sniffImage(buffer);
     if (!sniffed) throw new Error("That file isn't a picture Hearth can show.");
     const ext = sniffed[0].split('.').pop();
@@ -307,6 +322,7 @@ export class Ingest {
       const response = await this.fetchImpl(item.sourceUrl, { signal });
       if (!response.ok) throw new Error(`The deck didn't download (${response.status}).`);
       const buffer = Buffer.from(await response.arrayBuffer());
+      if (signal.aborted) return;
       const ext = extensionFrom(item.sourceUrl, response.headers.get('content-type'));
       if (ext === '.pdf') {
         fs.writeFileSync(readyPdf, buffer);
@@ -334,11 +350,13 @@ export class Ingest {
     this.library.update(item.id, { status: 'ready', download: 'done', progress: 1, fileName: 'deck.pdf', error: null });
   }
 
-  async saveThumb(item, url) {
+  async saveThumb(item, url, signal) {
     try {
-      const response = await this.fetchImpl(url);
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+      const response = await this.fetchImpl(url, { signal: timeout });
       if (!response.ok) return null;
       const buffer = Buffer.from(await response.arrayBuffer());
+      if (timeout.aborted || !this.library.find(item.id)) return null;
       const sniffed = sniffImage(buffer);
       if (!sniffed) return null;
       fs.writeFileSync(path.join(itemDir(this.mediaDir, item), sniffed[0]), buffer);
@@ -359,16 +377,14 @@ export class Ingest {
   async refreshStreams(now = Date.now()) {
     if (this.stopping || this.refreshingStreams) return;
     const item = nextStreamRefresh(this.library.allItems(), this.library.nowPlayingId, now);
-    if (!item || this.jobs.has(item.id)) return;
+    if (!item || [...this.jobs.values()].some(({ item: entry }) => entry.mediaKey === item.mediaKey)) return;
     this.refreshingStreams = true;
     const controller = new AbortController();
     this.refreshController = controller;
     try {
       const binary = await this.binaryOrNull();
       if (!binary || this.stopping || controller.signal.aborted) return;
-      const cookiePath = this.library.cookies;
-      const cookies = cookiePath && !cookiePath.startsWith('-') && fs.existsSync(cookiePath) ? cookiePath : undefined;
-      const direct = await this.run(binary, streamArgs(item.sourceUrl, item.audioOnly, cookies), { signal: controller.signal });
+      const direct = await this.run(binary, streamArgs(item.sourceUrl, item.audioOnly, this.cookies()), { signal: controller.signal });
       if (this.stopping || controller.signal.aborted || direct.code !== 0) return;
       const streamUrl = String(direct.stdout || '').split('\n').map((line) => line.trim()).find((line) => line.startsWith('http'));
       if (!streamUrl) return;
@@ -382,6 +398,27 @@ export class Ingest {
       if (this.refreshController === controller) this.refreshController = null;
     }
   }
+}
+
+function needsVideoPreparation(item) {
+  return item.kind === 'video' && Boolean(item.sourceUrl) &&
+    (item.status === 'queued' || item.status === 'resolving');
+}
+
+function needsSaving(item) {
+  if (item.status === 'failed' || !['pending', 'downloading'].includes(item.download)) return false;
+  if (item.kind === 'video') return Boolean(item.sourceUrl) && item.status === 'ready';
+  return item.kind === 'image' || item.kind === 'slides';
+}
+
+function clearPartialVideo(mediaDir, item) {
+  if (!/^[\w-]+$/.test(item.mediaKey)) return;
+  const dir = path.join(mediaDir, item.mediaKey);
+  try {
+    for (const entry of fs.readdirSync(dir)) {
+      if (entry.startsWith('media.') && entry !== item.fileName) fs.rmSync(path.join(dir, entry), { force: true });
+    }
+  } catch { /* A partial copy can be cleaned up when the media is removed. */ }
 }
 
 export const STREAM_REFRESH_MS = 3 * 60 * 60 * 1000;

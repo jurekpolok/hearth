@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -25,6 +26,8 @@ const STATIC = {
   '/base.css': 'base.css',
   '/phone.css': 'phone.css',
   '/phone.js': 'phone.js',
+  '/guest': 'guest.html',
+  '/guest.js': 'guest.js',
   '/tv.css': 'tv.css',
   '/tv.js': 'tv.js',
   '/net.js': 'net.js',
@@ -47,6 +50,11 @@ export async function startServer(options = {}) {
   const trustLoopback = options.trustLoopback !== false;
   const fails = new Map();
   const clients = new Map();
+  const savedSizes = new Map();
+  const photoJobs = new Map();
+  let photoQueue = Promise.resolve();
+  let closing = false;
+  let guestInvite = null;
   let localName = null;
   let engine = { status: library ? 'ready' : 'ready', detail: '' };
   let broadcast = () => {};
@@ -62,12 +70,53 @@ export async function startServer(options = {}) {
 
   function decorate(item) {
     const key = item.mediaKey;
+    let size = null;
+    if (item.sourceUrl && item.kind !== 'html' && item.download === 'done' && item.fileName) {
+      const saved = savedSizes.get(key);
+      if (saved?.name === item.fileName) size = saved.size;
+      else {
+        const file = resolveInside(mediaDir, key, item.fileName);
+        try {
+          size = file ? fs.statSync(file, { throwIfNoEntry: false })?.size ?? null : null;
+        } catch { /* A missing or inaccessible copy has no known size. */ }
+        if (size !== null) savedSizes.set(key, { name: item.fileName, size });
+      }
+    }
     return {
       ...item,
+      ...(size === null ? {} : { fileSize: size }),
       fileUrl: item.fileName ? `/media/${key}/${item.fileName}` : null,
+      ...(host.makePhotoThumbnail && item.kind === 'image' && item.fileName
+        ? { photoThumbUrl: `/photo-thumb/${key}/${item.fileName}` } : {}),
       pageUrl: item.kind === 'html' ? (item.fileName ? `/pages/${key}/` : (item.sourceUrl || null)) : null,
       thumbUrl: item.thumbName ? `/media/${key}/${item.thumbName}` : null,
     };
+  }
+
+  function photoThumbnail(file) {
+    if (!host.makePhotoThumbnail || closing) return file;
+    const target = path.join(path.dirname(file), 'phone-thumb.jpg');
+    const temporary = path.join(path.dirname(file), 'phone-thumb.tmp.jpg');
+    const existing = photoJobs.get(target);
+    if (existing) return existing;
+    const render = photoQueue.then(async () => {
+      try {
+        if (closing || !fs.existsSync(file)) return file;
+        const saved = fs.statSync(target, { throwIfNoEntry: false });
+        if (saved && saved.mtimeMs >= fs.statSync(file).mtimeMs) return target;
+        await host.makePhotoThumbnail(file, temporary);
+        fs.renameSync(temporary, target);
+        return target;
+      } catch {
+        return file;
+      } finally {
+        await fs.promises.rm(temporary, { force: true }).catch(() => {});
+        photoJobs.delete(target);
+      }
+    });
+    photoJobs.set(target, render);
+    photoQueue = render;
+    return render;
   }
 
   function listedPort() {
@@ -77,6 +126,12 @@ export async function startServer(options = {}) {
   function currentJoin() {
     const addresses = (options.addresses || lanAddresses)();
     return joinUrl(listedPort(), library.code, addresses[0] || null);
+  }
+
+  function canUseGuestInvite(req) {
+    const token = bearer(req);
+    return Boolean(guestInvite && guestInvite.expiresAt > Date.now() && /^[A-Za-z0-9_-]{32}$/.test(token) &&
+      timingSafeEqual(Buffer.from(token), Buffer.from(guestInvite.token)));
   }
 
   function publicState() {
@@ -152,6 +207,10 @@ export async function startServer(options = {}) {
 
   library.on('change', broadcast);
   library.on('progress', () => writeEvent('progress', progressBody()));
+  const forgetSavedSize = (key) => savedSizes.delete(key);
+  library.on('media-drop', forgetSavedSize);
+  const syncBlackout = (active) => host.setBlackout?.(active);
+  library.on('blackout', syncBlackout);
 
   async function refreshWeather() {
     if (options.weather === false) return;
@@ -229,12 +288,24 @@ export async function startServer(options = {}) {
       });
       res.write(eventFrame('state', publicState()));
       clients.set(res, req);
-      const ping = setInterval(() => res.write(': ping\n\n'), 15000);
+      const ping = setInterval(() => res.write(eventFrame('heartbeat', null)), 15000);
       req.on('close', () => {
         clearInterval(ping);
         clients.delete(res);
       });
       return;
+    }
+    const photo = pathname.match(/^\/photo-thumb\/([\w-]+)\/(media\.[a-z0-9]+)$/i);
+    if (req.method === 'GET' && photo) {
+      if (!allowed(req)) return sendJson(res, 401, { error: 'Enter the code on the screen.' });
+      const source = resolveInside(mediaDir, photo[1], photo[2]);
+      if (!source || !mediaType(source).startsWith('image/') || !fs.existsSync(source)) {
+        return sendJson(res, 404, { error: 'Missing picture.' });
+      }
+      const file = await photoThumbnail(source);
+      if (res.destroyed) return;
+      if (!fs.existsSync(file)) return sendJson(res, 404, { error: 'Missing picture.' });
+      return sendRange(req, res, file, mediaType(file));
     }
     const media = pathname.match(/^\/media\/([\w-]+)\/([\w.-]+)$/);
     if (req.method === 'GET' && media) {
@@ -271,7 +342,39 @@ export async function startServer(options = {}) {
       fails.delete(ip);
       return sendJson(res, 200, { token });
     }
+    if ((req.method === 'GET' && pathname === '/api/guest') ||
+        (req.method === 'POST' && pathname === '/api/guest/queue')) {
+      if (!canUseGuestInvite(req)) return sendJson(res, 401, { error: 'This invitation has ended. Ask for a new Guest QR.' });
+      if (req.method === 'GET') return sendJson(res, 200, { hostName: prettyHost() });
+      const { url: guestLink } = await readJson(req);
+      if (!canUseGuestInvite(req)) return sendJson(res, 401, { error: 'This invitation has ended. Ask for a new Guest QR.' });
+      const source = typeof guestLink === 'string' && URL.canParse(guestLink) ? new URL(guestLink) : null;
+      if (!source || !['http:', 'https:'].includes(source.protocol) || source.username || source.password) {
+        return sendJson(res, 400, { error: 'Paste a valid web link.' });
+      }
+      const result = library.addLink({ url: source.href, guestQueued: true });
+      return sendJson(res, 200, { duplicate: result.duplicate });
+    }
     if (!allowed(req)) return sendJson(res, 401, { error: 'Enter the code on the screen.' });
+    if (req.method === 'POST' && pathname === '/api/guest/invite') {
+      if (!guestInvite || guestInvite.expiresAt <= Date.now()) {
+        guestInvite = { token: randomBytes(24).toString('base64url'), expiresAt: Date.now() + 60 * 60_000 };
+      }
+      const invite = guestInvite;
+      const target = new URL(currentJoin());
+      const hostname = urlForHost(req.headers.host);
+      if (hostname === localName || (options.addresses || lanAddresses)().includes(hostname)) target.hostname = hostname;
+      target.pathname = '/guest';
+      target.search = '';
+      target.hash = invite.token;
+      const qr = await QRCode.toDataURL(target.href, { width: 320, margin: 4, errorCorrectionLevel: 'M' });
+      if (invite !== guestInvite) throw httpError('The guest invitation ended. Try again.', 409);
+      return sendJson(res, 200, { qr, url: target.href, expiresAt: invite.expiresAt });
+    }
+    if (req.method === 'POST' && pathname === '/api/guest/end') {
+      guestInvite = null;
+      return sendJson(res, 200, { ok: true });
+    }
     if (req.method === 'POST' && pathname === '/api/session/reset') {
       const hostName = urlForHost(req.headers.host);
       if (!trustLoopback || !isLoopback(req) || !['127.0.0.1', 'localhost', '[::1]'].includes(hostName)) {
@@ -281,6 +384,7 @@ export async function startServer(options = {}) {
         return sendJson(res, 415, { error: 'Expected a JSON request.' });
       }
       fails.clear();
+      guestInvite = null;
       library.resetPairing();
       return sendJson(res, 200, { ok: true });
     }
@@ -297,7 +401,9 @@ export async function startServer(options = {}) {
     }
     if (req.method === 'POST' && pathname === '/api/library/link') {
       const body = await readJson(req);
-      const result = library.addLibraryLink({ url: body.url, playlist: Boolean(body.playlist) });
+      const result = library.addLibraryLink({
+        url: body.url, playlist: Boolean(body.playlist), downloadOnly: body.downloadOnly === true,
+      });
       return sendJson(res, 200, { duplicate: result.duplicate, id: result.item.id, title: result.item.title });
     }
     if (req.method === 'POST' && pathname === '/api/queue/next') {
@@ -320,7 +426,7 @@ export async function startServer(options = {}) {
     if (req.method === 'POST' && pathname === '/api/play') {
       const body = await readJson(req);
       if (library.find(body.id)?.list.id !== library.screenId) library.takeManualControl();
-      library.play(body.id);
+      library.play(body.id, { requested: true });
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/items/remove') {
@@ -348,6 +454,14 @@ export async function startServer(options = {}) {
     }
     if (req.method === 'POST' && pathname === '/api/items/retry') {
       library.retry((await readJson(req)).id);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && pathname === '/api/downloads/cancel') {
+      library.cancelDownload((await readJson(req)).id);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && pathname === '/api/downloads/retry') {
+      library.retryDownload((await readJson(req)).id);
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/items/patch') {
@@ -388,9 +502,10 @@ export async function startServer(options = {}) {
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/queue/entry') {
-      const { id, action } = await readJson(req);
+      const { id, action, targetId, placement } = await readJson(req);
       if (action === 'remove') library.removeQueueGroup(id);
       else if (action === 'up' || action === 'down') library.moveQueueEntry(id, action === 'up' ? -1 : 1);
+      else if (action === 'place') library.placeQueueEntry(id, targetId, placement);
       else throw httpError('Unknown queue action.', 400);
       return sendJson(res, 200, { ok: true });
     }
@@ -416,6 +531,10 @@ export async function startServer(options = {}) {
       } catch {
         throw httpError('City search is unavailable. Try again.', 502);
       }
+    }
+    if (req.method === 'POST' && pathname === '/api/quiet-hours/wake') {
+      library.wakeFromBlackout();
+      return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/settings') {
       const body = await readJson(req);
@@ -443,8 +562,7 @@ export async function startServer(options = {}) {
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/session/forget') {
-      const header = req.headers.authorization || '';
-      const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+      const token = bearer(req);
       if (token) library.revoke(token);
       return sendJson(res, 200, { ok: true });
     }
@@ -464,10 +582,8 @@ export async function startServer(options = {}) {
 
   function allowed(req) {
     if (trustLoopback && isLoopback(req)) return true;
-    const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
     const query = new URL(req.url || '/', 'http://localhost').searchParams.get('token') || '';
-    return library.hasToken(token || query);
+    return library.hasToken(bearer(req) || query);
   }
 
   async function receiveUpload(req) {
@@ -568,6 +684,7 @@ export async function startServer(options = {}) {
   addressTimer.unref?.();
 
   async function close() {
+    closing = true;
     clearInterval(weatherTimer);
     clearInterval(addressTimer);
     clearInterval(nameTimer);
@@ -578,6 +695,8 @@ export async function startServer(options = {}) {
     clients.clear();
     library.removeAllListeners('change');
     library.removeAllListeners('progress');
+    library.off('blackout', syncBlackout);
+    library.off('media-drop', forgetSavedSize);
     await new Promise((resolve) => {
       // A phone or video player may still be reading a long response.
       // Give replies time to finish, then disconnect any remaining clients.
@@ -607,6 +726,11 @@ function vendorFile(name) {
     }
   }
   return null;
+}
+
+function bearer(req) {
+  const header = req.headers.authorization || '';
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
 }
 
 function isLoopback(req) {

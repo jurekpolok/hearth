@@ -3,6 +3,8 @@
 html, body { height: 100%; overflow: hidden; user-select: none; }
 
 body.idle-cursor, body.idle-cursor * { cursor: none; }
+body.is-blackout { cursor: none; }
+body.is-blackout > :not(script) { display: none !important; }
 
 .layer {
   position: fixed;

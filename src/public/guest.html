@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Hearth guest queue</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/phone.css">
+</head>
+<body>
+  <main id="guest-page" class="pair">
+    <h1>Add to the queue</h1>
+    <p id="guest-room" class="meta" hidden></p>
+    <form id="guest-form" hidden>
+      <div class="add">
+        <label class="grow"><span class="sr">Paste a link</span>
+          <input id="guest-url" type="url" inputmode="url" placeholder="Paste a link" autocapitalize="none" spellcheck="false" required>
+        </label>
+        <button type="submit">Add link</button>
+      </div>
+    </form>
+    <p id="guest-feedback" class="meta" role="status">Checking the invitation…</p>
+  </main>
+  <script type="module" src="/guest.js"></script>
+</body>
+</html>

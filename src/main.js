@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, globalShortcut, Menu, powerSaveBlocker } from 'electron';
+import { execFile } from 'node:child_process';
 import { startServer } from './server.js';
 import { syncLoginItem } from './autostart.js';
 
@@ -43,6 +44,17 @@ function login(openAtLogin) {
   });
 }
 
+function setDisplayPower(blackout) {
+  const previous = blocker;
+  blocker = powerSaveBlocker.start(blackout ? 'prevent-app-suspension' : 'prevent-display-sleep');
+  if (previous != null) powerSaveBlocker.stop(previous);
+  if (!blackout && previous != null && process.platform === 'darwin') {
+    execFile('/usr/bin/caffeinate', ['-u', '-t', '5'], (error) => {
+      if (error) console.error('Hearth could not wake the display.', error.message);
+    });
+  }
+}
+
 async function open() {
   const menu = [
     {
@@ -69,11 +81,20 @@ async function open() {
     });
   }
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
-  blocker = powerSaveBlocker.start('prevent-display-sleep');
+  setDisplayPower(false);
 
   const host = {
     packaged,
     setOpenAtLogin: login,
+    setBlackout: setDisplayPower,
+    ...(process.platform === 'darwin' ? {
+      makePhotoThumbnail(file, target) {
+        return new Promise((resolve, reject) => {
+          execFile('/usr/bin/sips', ['-s', 'format', 'jpeg', '-Z', '320', file, '--out', target],
+            { timeout: 8000 }, (error) => error ? reject(error) : resolve());
+        });
+      },
+    } : {}),
     quit() { app.quit(); },
     setFullScreen(on) {
       if (!win || win.isDestroyed()) return;
