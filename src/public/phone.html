@@ -43,6 +43,22 @@
             <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Position">
             <div class="times"><span id="elapsed">0:00</span><span id="remain"></span></div>
           </div>
+          <section id="presenter" aria-label="Presenter controls" hidden>
+            <p id="slide-status" class="meta" role="status">Loading slides…</p>
+            <div class="slide-navigation">
+              <button class="pill" id="slide-previous" type="button">Previous slide</button>
+              <button class="pill primary" id="slide-next" type="button">Next slide</button>
+            </div>
+            <form id="slide-picker">
+              <label for="slide-number">Go to slide</label>
+              <input class="field" id="slide-number" type="number" inputmode="numeric" min="1" required>
+              <button class="pill" id="slide-go" type="submit">Go</button>
+            </form>
+            <div class="presenter-settings">
+              <label class="switch">Auto-advance <input id="slide-auto" type="checkbox" checked></label>
+              <button class="pill" id="slide-stop" type="button">Stop</button>
+            </div>
+          </section>
           <div class="remote">
             <div class="remote-side remote-left">
               <button type="button" id="stop" aria-label="Stop">
@@ -216,6 +232,10 @@
       </nav>
     </div>
     <p id="notice" class="toast" role="status"></p>
+    <div id="queue-undo" class="toast" hidden>
+      <span id="queue-undo-message" role="status"></span>
+      <button class="pill" type="button" id="queue-undo-action">Undo</button>
+    </div>
   </section>
   <div id="actions-popup" popover="auto" role="group" aria-label="Actions"></div>
   <template id="play-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></template>

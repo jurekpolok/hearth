@@ -77,6 +77,62 @@ test('placing a queue entry moves the whole group and preserves the current play
   assert.equal(reopened.nowPlayingId, current);
 });
 
+test('undo restores a removed queue group and holds its files until the window expires', async (t) => {
+  const { lib, track } = fresh(t);
+  const playlist = lib.createPlaylist('Guests');
+  lib.addReady(playlist.id, { title: 'One', kind: 'html' });
+  lib.addReady(playlist.id, { title: 'Two', kind: 'html' });
+  const opening = lib.addReady(null, { title: 'Opening', kind: 'html' }).item;
+  lib.appendQueuePlaylist(playlist.id);
+  const [one, two] = lib.items.slice(1);
+  const ending = lib.addReady(null, { title: 'Ending', kind: 'image', fileName: 'media.png', download: 'done' }).item;
+  lib.play(two.id);
+  const removed = lib.removeQueueEntryWithUndo(one.id, 1000);
+  assert.deepEqual(lib.items.map(({ id }) => id), [opening.id, ending.id]);
+  assert.equal(lib.nowPlayingId, ending.id);
+
+  await lib.flush();
+  const reopened = track(new Library(lib.file));
+  reopened.undoQueueRemoval(removed.token, 1200);
+  assert.deepEqual(reopened.items.map(({ id }) => id), [opening.id, one.id, two.id, ending.id]);
+  assert.equal(reopened.nowPlayingId, ending.id);
+  assert.throws(() => reopened.undoQueueRemoval(removed.token, 1200), { status: 409 });
+
+  const drops = [];
+  reopened.on('media-drop', (key) => drops.push(key));
+  const pictureRemoval = reopened.removeQueueEntryWithUndo(ending.id, 2000);
+  assert.deepEqual(drops, []);
+  assert.equal(reopened.mediaInUse(ending.mediaKey), true);
+  reopened.expireQueueRemovals(2000 + pictureRemoval.undoMs);
+  assert.deepEqual(drops, [ending.mediaKey]);
+  assert.throws(() => reopened.undoQueueRemoval(pictureRemoval.token, 2000 + pictureRemoval.undoMs), { status: 409 });
+});
+
+test('presenter pause keeps a deck active and stale timers cannot advance it', (t) => {
+  const { lib } = fresh(t);
+  const deck = lib.addReady(null, { kind: 'slides', fileName: 'deck.pdf', download: 'done' }).item;
+  const following = lib.addReady(null, { kind: 'html' }).item;
+  const control = (action, extra = {}) => lib.present(action, { id: deck.id, playNonce: lib.playNonce, ...extra });
+  control('ready', { pageCount: 4 });
+  const initial = lib.slideRevision;
+  control('auto', { enabled: false });
+  assert.equal(lib.paused, false);
+  control('advance', { slideRevision: initial });
+  assert.equal(lib.slideIndex, 0);
+  control('next');
+  assert.equal(lib.slideIndex, 1);
+  control('jump', { slideIndex: 3 });
+  control('next');
+  assert.equal(lib.slideIndex, 3);
+  assert.equal(lib.nowPlayingId, deck.id);
+  control('auto', { enabled: true });
+  control('advance', { slideRevision: initial });
+  assert.equal(lib.nowPlayingId, deck.id);
+  control('advance', { slideRevision: lib.slideRevision });
+  assert.equal(lib.nowPlayingId, following.id);
+  assert.equal(lib.describe().slideCount, 0);
+});
+
 test('schedule loops a playlist, switches to a file at the boundary, and respects a manual stop', async (t) => {
   const { dir, lib, track } = fresh(t);
   const at = (hours, minutes, day = 5) => new Date(2030, 0, day, hours, minutes);

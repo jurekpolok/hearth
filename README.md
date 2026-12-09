@@ -73,6 +73,8 @@ During audio, the TV shows the track title, artist, and elapsed and total time i
 
 **Queue → Playback** shows what is on the TV, then anything else waiting in the queue. Tap **Add** to paste a link, upload a file, or choose a saved playlist or file. Drag the handle to reorder an item or a whole playlist. Tap the handle or use the action menu to move an entry earlier or later. The action menu also lets you set how long an item stays on screen. Additions leave the original playlists alone.
 
+After swiping away a queue item or playlist, tap **Undo** within ten seconds to put it back. Playback continues from whatever is currently on the TV.
+
 Tap **Guest QR** in Queue to invite someone on the same network. They can scan the code on your phone to add links without interrupting playback. The invite expires after an hour, or sooner if you tap **End guest access**. Playback controls, the Library, and Room settings require regular pairing.
 
 In **Queue → Schedule**, add a start time, end time, and content for each daily slot. Times follow the TV computer’s clock. An end time earlier than the start runs into the next day. Slots can touch but cannot overlap. A slot can loop until its end, when the next slot takes over or the TV goes idle.
@@ -88,6 +90,8 @@ In **Library → Playlists**, open a playlist and use **Add** to paste a link or
 Use **Library → Downloads** on your phone to see what’s saving, what needs attention, and what’s already on the Mac. You can save a new link, cancel a copy in progress, or retry a failed copy. Canceling or failing to save a copy leaves an available stream playing. Hearth can prepare another video for playback while a copy saves in the background. If the Mac is low on space, free space in **Library → Files**, then retry in **Downloads**.
 
 Open an item’s action menu to set how long it stays on screen. Set **Seconds on screen** for pictures and pages. For a page that should stay up during regular playback, select **Hold on screen**. For a deck, set **Seconds per slide** and use **Slide overrides** for individual slides. For audio and video, set **Limit in seconds** or leave the field blank to play the full item.
+
+When a deck is on the TV, open **Now** on your phone. Use **Previous slide**, **Next slide**, or **Go to slide**. Turn off **Auto-advance** to keep the current slide on screen while you present.
 
 ## Keys
 

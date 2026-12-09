@@ -53,7 +53,6 @@ let localSeek = -1;
 let suppress = false;
 let overlayOpen = false;
 let overlayIndex = 0;
-let slidePages = 1;
 let deckRender = null;
 let retries = new Map();
 let audible = 0.7;
@@ -85,7 +84,7 @@ function chooseStage() {
   if (!state || state.holdClock) return 'saver';
   const item = currentItem();
   if (!item?.playable) return 'saver';
-  if (state.paused) {
+  if (state.paused && item.kind !== 'slides') {
     if (!pausedSince) pausedSince = Date.now();
     if (Date.now() - pausedSince > 60_000) return 'saver';
   } else {
@@ -519,7 +518,10 @@ function statusLine(item) {
   if (!item) return '';
   if (item.download === 'downloading') return `Saving a copy · ${Math.round((item.progress || 0) * 100)}%`;
   if (item.download === 'done' && item.kind === 'video') return item.author || 'Saved on this screen';
-  if (item.kind === 'slides') return `Slide ${Math.min(slidePages, (state.slideIndex || 0) + 1)} of ${slidePages}`;
+  if (item.kind === 'slides') {
+    const page = (state.slideIndex || 0) + 1;
+    return state.slideCount ? `Slide ${page} of ${state.slideCount}` : `Slide ${page}`;
+  }
   return item.author || '';
 }
 
@@ -681,6 +683,7 @@ async function bindSlides(item) {
   const key = `${nonce}:${item.fileUrl}:${page}`;
   const shown = decks.find((node) => node.dataset.key === key && node.classList.contains('is-shown'));
   if (!shown) {
+    clearTimer();
     if (deckRender?.key !== key) {
       const canvas = h('canvas');
       deckRender = { key, canvas, result: renderPdfPage(canvas, item.fileUrl, page) };
@@ -693,8 +696,9 @@ async function bindSlides(item) {
       incoming.dataset.key = key;
       if (incoming.firstChild !== rendering.canvas) incoming.replaceChildren(rendering.canvas);
       presentLayer(incoming);
-      slidePages = result.pages;
-      paintChrome(chooseStage());
+      if (state.slideCount !== result.pages) {
+        command('/api/presenter', { action: 'ready', id: item.id, playNonce: nonce, pageCount: result.pages }).catch(() => {});
+      }
     } catch {
       if (chooseStage() !== 'slides' || state.playNonce !== nonce) return;
       document.querySelector('#pending').hidden = false;
@@ -702,15 +706,14 @@ async function bindSlides(item) {
       return;
     }
   }
-  if (state.paused || state.holdClock) {
+  if (state.paused || state.holdClock || !state.slideAutoAdvance || !state.slideCount) {
     clearTimer();
     return;
   }
   const seconds = screenSeconds(currentItem(), page);
-  arm(seconds * 1000, `slides:${key}:${seconds}`, () => {
-    if (page < slidePages) {
-      command('/api/transport', { action: 'tick', playNonce: nonce, slideIndex: page, position: 0, duration: 0 }).catch(() => {});
-    } else advance();
+  const slideRevision = state.slideRevision;
+  arm(seconds * 1000, `slides:${key}:${seconds}:${slideRevision}`, () => {
+    command('/api/presenter', { action: 'advance', id: item.id, playNonce: nonce, slideRevision }).catch(() => {});
   });
 }
 
