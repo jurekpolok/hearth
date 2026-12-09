@@ -55,6 +55,8 @@ let routed = pages.includes(location.hash.slice(1));
 let dialogAction = null;
 let addTarget = null;
 let noticeTimer = 0;
+let queueUndoTimer = 0;
+let queueUndoToken = null;
 let placeSearchTimer;
 let placeSearchVersion = 0;
 let placeChoices = [];
@@ -74,6 +76,42 @@ function note(message = '') {
     if (notice.textContent === message) notice.textContent = '';
   }, 4500);
 }
+
+const queueUndo = document.querySelector('#queue-undo');
+const queueUndoAction = document.querySelector('#queue-undo-action');
+
+function hideQueueUndo() {
+  clearTimeout(queueUndoTimer);
+  queueUndoToken = null;
+  queueUndo.hidden = true;
+}
+
+async function swipeRemoveQueueEntry(id, group = false) {
+  const { token, undoMs } = await command('/api/queue/entry', { id, action: 'remove-with-undo' });
+  clearTimeout(queueUndoTimer);
+  queueUndoToken = token;
+  queueUndoAction.disabled = false;
+  queueUndo.hidden = false;
+  document.querySelector('#queue-undo-message').textContent = group ? 'Playlist removed from queue.' : 'Item removed from queue.';
+  queueUndoTimer = setTimeout(hideQueueUndo, undoMs);
+}
+
+queueUndoAction.addEventListener('click', async () => {
+  const token = queueUndoToken;
+  if (!token) return;
+  queueUndoAction.disabled = true;
+  try {
+    await command('/api/queue/entry', { action: 'undo', token });
+    if (queueUndoToken === token) hideQueueUndo();
+    note('Restored to the queue.');
+  } catch (error) {
+    if (queueUndoToken === token) {
+      if (error.message === 'The undo window has ended.') hideQueueUndo();
+      else queueUndoAction.disabled = false;
+    }
+    note(error.message);
+  }
+});
 
 function findItem(id) {
   return itemsById.get(id) || null;
@@ -819,7 +857,7 @@ function row(item, owner = null, playbackOnly = false, entries = []) {
   return swipeWrap(classes, face, {
     next,
     nextLabel: item.screensaver ? 'Play' : 'Next',
-    remove: () => command('/api/items/remove', { id: item.id }),
+    remove: entries.length ? () => swipeRemoveQueueEntry(item.id) : () => command('/api/items/remove', { id: item.id }),
   });
 }
 
@@ -957,7 +995,7 @@ function queueGroupRow(items, entries) {
     ]),
   ], {
     next: current ? null : () => command('/api/items/next', { id: first.id }),
-    remove: () => command('/api/queue/entry', { id: first.id, action: 'remove' }),
+    remove: () => swipeRemoveQueueEntry(first.id, true),
   });
 }
 
@@ -1928,6 +1966,11 @@ function paintNow() {
   document.querySelector('#now-stage').hidden = !playing;
   document.querySelector('#show-clock').setAttribute('aria-pressed', String(Boolean(state.showClock)));
   if (!playing) return;
+  const presenting = current.kind === 'slides';
+  document.querySelector('#now-stage').classList.toggle('is-presenting', presenting);
+  document.querySelector('#art-frame').hidden = presenting;
+  document.querySelector('#presenter').hidden = !presenting;
+  document.querySelector('#now-stage .remote').hidden = presenting;
   const loop = document.querySelector('#now-repeat');
   loop.hidden = current.kind !== 'video';
   loop.replaceChildren(...(loop.hidden ? [] : [repeatButton(current)]));
@@ -1950,6 +1993,52 @@ function paintNow() {
   }
   document.querySelector('#scrub-wrap').hidden = current.kind !== 'video';
 }
+
+const slideNumber = document.querySelector('#slide-number');
+const slideAuto = document.querySelector('#slide-auto');
+const previousSlide = document.querySelector('#slide-previous');
+const nextSlide = document.querySelector('#slide-next');
+const slideStatus = document.querySelector('#slide-status');
+
+function paintPresenter(current) {
+  const count = state.slideCount;
+  const number = state.slideIndex + 1;
+  const ready = count > 0 && !state.blackoutActive;
+  const label = state.blackoutActive ? 'Quiet hours are active'
+    : count ? `Slide ${number} of ${count}`
+      : current.status === 'failed' ? current.error || 'This deck could not be opened.' : 'Loading slides…';
+  if (slideStatus.textContent !== label) slideStatus.textContent = label;
+  previousSlide.disabled = !ready || number <= 1;
+  nextSlide.disabled = !ready || number >= count;
+  slideNumber.disabled = document.querySelector('#slide-go').disabled = !ready;
+  if (ready) {
+    slideNumber.max = count;
+    if (document.activeElement !== slideNumber && Number(slideNumber.value) !== number) slideNumber.value = number;
+  }
+  slideAuto.disabled = !ready;
+  slideAuto.checked = state.slideAutoAdvance && !state.paused;
+}
+
+function controlSlides(action, extra = {}) {
+  if (!state || findItem(state.nowPlayingId)?.kind !== 'slides') return Promise.resolve();
+  return command('/api/presenter', { id: state.nowPlayingId, playNonce: state.playNonce, action, ...extra })
+    .catch((error) => {
+      note(error.message);
+      const current = findItem(state?.nowPlayingId);
+      if (current?.kind === 'slides') paintPresenter(current);
+    });
+}
+
+previousSlide.addEventListener('click', () => controlSlides('previous'));
+nextSlide.addEventListener('click', () => controlSlides('next'));
+slideAuto.addEventListener('change', () => controlSlides('auto', { enabled: slideAuto.checked }));
+document.querySelector('#slide-picker').addEventListener('submit', (event) => {
+  event.preventDefault();
+  return controlSlides('jump', { slideIndex: slideNumber.valueAsNumber - 1 });
+});
+document.querySelector('#slide-stop').addEventListener('click', () => {
+  command('/api/transport', { action: 'stop' }).catch((error) => note(error.message));
+});
 
 function setPlayButton(button, paused) {
   if (!button) return;
@@ -2090,8 +2179,10 @@ function paintLive() {
   mini.hidden = !playing || page === 'now' || state.blackoutActive;
   const paused = !playing || state.paused;
   setPlayButton(document.querySelector('#toggle'), paused);
-  setPlayButton(document.querySelector('#mini-toggle'), state.paused);
+  setPlayButton(document.querySelector('#mini-toggle'),
+    state.paused || (current?.kind === 'slides' && !state.slideAutoAdvance));
   if (playing) {
+    if (current.kind === 'slides') paintPresenter(current);
     document.querySelector('#mini-title').textContent = current.title || 'Untitled';
     setKindLine(document.querySelector('#mini-sub'), current, meta(current));
     const url = artUrl(current);
@@ -2230,6 +2321,7 @@ function paintConnection() {
 }
 
 function forgetConnection() {
+  hideQueueUndo();
   setToken('');
   localStorage.removeItem(seenKey);
   savedSeen = lastSeen = 0;

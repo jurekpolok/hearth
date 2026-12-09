@@ -502,8 +502,10 @@ export async function startServer(options = {}) {
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/queue/entry') {
-      const { id, action, targetId, placement } = await readJson(req);
+      const { id, action, targetId, placement, token } = await readJson(req);
+      if (action === 'remove-with-undo') return sendJson(res, 200, library.removeQueueEntryWithUndo(id));
       if (action === 'remove') library.removeQueueGroup(id);
+      else if (action === 'undo') library.undoQueueRemoval(token);
       else if (action === 'up' || action === 'down') library.moveQueueEntry(id, action === 'up' ? -1 : 1);
       else if (action === 'place') library.placeQueueEntry(id, targetId, placement);
       else throw httpError('Unknown queue action.', 400);
@@ -520,6 +522,11 @@ export async function startServer(options = {}) {
     if (req.method === 'POST' && pathname === '/api/transport') {
       const body = await readJson(req);
       library.transport(body.action, body);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && pathname === '/api/presenter') {
+      const body = await readJson(req);
+      library.present(body.action, body);
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/places/search') {
@@ -652,8 +659,12 @@ export async function startServer(options = {}) {
   void refreshWeather();
   const flexible = options.flexible !== false && options.port == null;
   const bound = await listen(server, options.port ?? PORT, flexible);
+  library.expireQueueRemovals();
   library.tickSchedule();
-  const scheduleTimer = setInterval(() => library.tickSchedule(), 1000);
+  const scheduleTimer = setInterval(() => {
+    library.expireQueueRemovals();
+    library.tickSchedule();
+  }, 1000);
   scheduleTimer.unref?.();
   let resolvingName = false;
   async function refreshLocalName() {

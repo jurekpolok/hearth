@@ -1170,6 +1170,38 @@ input[type="range"] {
 
 .toast:empty { display: none; }
 
+#queue-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block: 6px;
+  pointer-events: auto;
+}
+#queue-undo-action { min-height: 44px; }
+#app:has(.mini:not([hidden])) #queue-undo { bottom: calc(186px + env(safe-area-inset-bottom)); }
+#app:has(#queue-undo:not([hidden])) #notice { bottom: calc(248px + env(safe-area-inset-bottom)); }
+
+#now-stage.is-presenting {
+  grid-template: auto auto auto / minmax(0, 1fr);
+  align-content: center;
+  gap: 22px;
+}
+#presenter { width: min(100%, 380px); margin-inline: auto; }
+#slide-status { margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+.slide-navigation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.slide-navigation button { min-height: 56px; padding-inline: 8px; }
+#presenter button:disabled { opacity: 0.45; }
+#slide-picker, .presenter-settings {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+#slide-picker label, .presenter-settings .switch { flex: 1; text-align: left; }
+#slide-number { width: 5rem; margin: 0; font-variant-numeric: tabular-nums; }
+.presenter-settings .switch { padding-inline: 12px; border-radius: 14px; background: var(--fill); box-shadow: none; }
+
 .shake { animation: shake 280ms var(--ease); }
 
 @keyframes shake {

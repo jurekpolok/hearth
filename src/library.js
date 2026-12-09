@@ -12,6 +12,7 @@ const STREAM_TTL = 4 * 60 * 60 * 1000;
 const GLOBAL_SCREENSAVERS = 'global-screensavers';
 const UPLOADS = 'uploads';
 const DOWNLOADS = 'downloads';
+const QUEUE_UNDO_MS = 10_000;
 
 function copyMedia(item, screensaver = false) {
   return blankItem({ ...item, id: createId(), mediaKey: item.mediaKey, screensaver,
@@ -109,6 +110,7 @@ export class Library extends EventEmitter {
     this.file = file;
     this.playlists = [];
     this.items = [];
+    this.queueRemovals = [];
     this.screensavers = [];
     this.uploads = [];
     this.downloads = [];
@@ -138,6 +140,10 @@ export class Library extends EventEmitter {
     this.position = 0;
     this.duration = 0;
     this.slideIndex = 0;
+    this.slideCount = 0;
+    this.slideCountFor = null;
+    this.slideAutoAdvance = true;
+    this.slideRevision = 0;
     this.seekNonce = 0;
     this.seekTo = 0;
     this.playNonce = 0;
@@ -182,9 +188,15 @@ export class Library extends EventEmitter {
     this.position = Number(raw.position) || 0;
     this.duration = Number(raw.duration) || 0;
     this.slideIndex = Number(raw.slideIndex) || 0;
+    this.slideAutoAdvance = raw.slideAutoAdvance !== false;
     this.playNonce = Number(raw.playNonce) || 0;
     this.seekNonce = Number(raw.seekNonce) || 0;
     this.items = reviveList(raw.items);
+    this.queueRemovals = (Array.isArray(raw.queueRemovals) ? raw.queueRemovals : [])
+      .filter((removal) => removal && typeof removal.token === 'string' &&
+        Number.isFinite(removal.expiresAt) && Number.isInteger(removal.index) && removal.index >= 0)
+      .map((removal) => ({ ...removal, items: reviveList(removal.items) }))
+      .filter(({ items }) => items.length);
     this.screensavers = reviveList(raw.screensavers).map((item) => ({ ...item, screensaver: true }));
     this.playlists = Array.isArray(raw.playlists) ? raw.playlists.slice(0, MAX_LISTS).map(revivePlaylist).filter(Boolean) : [];
     const existing = this.allItems();
@@ -227,9 +239,11 @@ export class Library extends EventEmitter {
       position: this.position,
       duration: this.duration,
       slideIndex: this.slideIndex,
+      slideAutoAdvance: this.slideAutoAdvance,
       playNonce: this.playNonce,
       seekNonce: this.seekNonce,
       items: this.items,
+      queueRemovals: this.queueRemovals,
       screensavers: this.screensavers,
       uploads: this.uploads,
       downloads: this.downloads,
@@ -434,7 +448,8 @@ export class Library extends EventEmitter {
   }
 
   mediaInUse(mediaKey) {
-    return this.allItems().some((item) => (item.mediaKey || item.id) === mediaKey);
+    const matches = (item) => (item.mediaKey || item.id) === mediaKey;
+    return this.allItems().some(matches) || this.queueRemovals.some(({ items }) => items.some(matches));
   }
 
   nextWork(accepts) {
@@ -759,6 +774,50 @@ export class Library extends EventEmitter {
     if (current) this.remove(current.id);
   }
 
+  removeQueueEntryWithUndo(id, now = Date.now()) {
+    this.expireQueueRemovals(now);
+    const entries = this.queueEntries();
+    const index = entries.findIndex((entry) => entry[0].id === id);
+    if (index < 0) throw httpError('This entry is no longer in the queue.', 404);
+    const items = entries[index];
+    const token = createId();
+    this.queueRemovals.push({
+      token, index, items, expiresAt: now + QUEUE_UNDO_MS,
+      before: entries[index - 1]?.at(-1).id,
+      after: entries[index + 1]?.[0].id,
+    });
+    const current = items.find((item) => item.id === this.nowPlayingId);
+    for (const item of items) if (item !== current) this.remove(item.id);
+    if (current) this.remove(current.id);
+    return { token, undoMs: QUEUE_UNDO_MS };
+  }
+
+  undoQueueRemoval(token, now = Date.now()) {
+    this.expireQueueRemovals(now);
+    const index = this.queueRemovals.findIndex((entry) => entry.token === token);
+    if (index < 0) throw httpError('The undo window has ended.', 409);
+    const removal = this.queueRemovals[index];
+    if (this.items.length + removal.items.length > MAX_ITEMS) throw httpError('The queue is full.', 409);
+    const entries = this.queueEntries();
+    const after = entries.findIndex((entry) => entry.some((item) => item.id === removal.after));
+    const before = entries.findIndex((entry) => entry.some((item) => item.id === removal.before));
+    const destination = after >= 0 ? after : (before >= 0 ? before + 1 : Math.min(removal.index, entries.length));
+    entries.splice(destination, 0, removal.items);
+    this.items = entries.flat();
+    this.queueRemovals.splice(index, 1);
+    this.changed();
+    this.emit('work');
+  }
+
+  expireQueueRemovals(now = Date.now()) {
+    const expired = this.queueRemovals.filter(({ expiresAt }) => expiresAt <= now);
+    if (!expired.length) return;
+    this.queueRemovals = this.queueRemovals.filter(({ expiresAt }) => expiresAt > now);
+    const keys = new Set(expired.flatMap(({ items }) => items.map(({ mediaKey }) => mediaKey)));
+    for (const key of keys) if (!this.mediaInUse(key)) this.emit('media-drop', key);
+    this.queuePersist();
+  }
+
   runPlaylist(id) {
     const playlist = this.playlists.find((entry) => entry.id === id);
     if (!playlist) throw httpError('That playlist is gone.', 404);
@@ -808,7 +867,7 @@ export class Library extends EventEmitter {
     const safe = { ...patch };
     delete safe.id;
     delete safe.mediaKey;
-    for (const item of this.allItems()) {
+    for (const item of [...this.allItems(), ...this.queueRemovals.flatMap(({ items }) => items)]) {
       if ((item.mediaKey || item.id) !== mediaKey) continue;
       const title = item.title;
       Object.assign(item, safe);
@@ -967,6 +1026,7 @@ export class Library extends EventEmitter {
   }
 
   clearQueue() {
+    this.expireQueueRemovals(Infinity);
     const removed = this.items.map((item) => ({ id: item.id, mediaKey: item.mediaKey || item.id }));
     const clearingScreen = !this.screenId;
     this.items = [];
@@ -1051,6 +1111,8 @@ export class Library extends EventEmitter {
       this.position = 0;
       this.duration = 0;
       this.slideIndex = 0;
+      this.slideCountFor = null;
+      this.slideAutoAdvance = true;
       this.seekTo = 0;
       this.seekNonce += 1;
       this.playNonce += 1;
@@ -1134,6 +1196,7 @@ export class Library extends EventEmitter {
 
   previous() {
     if (this.position > 3 || this.slideIndex > 0) {
+      if (this.slideIndex > 0) this.slideRevision += 1;
       this.slideIndex = 0;
       this.seek(0);
       return;
@@ -1160,8 +1223,57 @@ export class Library extends EventEmitter {
     this.changed();
   }
 
+  setSlideAutoAdvance(enabled) {
+    if (this.slideAutoAdvance === enabled && !this.paused) return;
+    this.slideAutoAdvance = enabled;
+    this.paused = false;
+    this.slideRevision += 1;
+    this.changed();
+  }
+
+  present(action, { id, playNonce, pageCount, slideIndex, slideRevision, enabled }) {
+    const current = this.find(this.nowPlayingId)?.item;
+    if (!current || current.kind !== 'slides' || id !== current.id || playNonce !== this.playNonce ||
+        this.holdClock || this.blackoutActive) return;
+    if (action === 'ready') {
+      if (!Number.isSafeInteger(pageCount) || pageCount < 1) throw httpError('Invalid slide count.', 400);
+      if (this.slideCountFor === id && this.slideCount === pageCount) return;
+      this.slideCountFor = id;
+      this.slideCount = pageCount;
+      this.slideIndex = Math.min(this.slideIndex, pageCount - 1);
+      this.slideRevision += 1;
+      this.changed();
+      return;
+    }
+    if (action === 'auto') {
+      if (typeof enabled !== 'boolean') throw httpError('Choose whether slides advance automatically.', 400);
+      this.setSlideAutoAdvance(enabled);
+      return;
+    }
+    if (this.slideCountFor !== id) return;
+    if (action === 'advance') {
+      if (!this.slideAutoAdvance || this.paused || slideRevision !== this.slideRevision) return;
+      if (this.slideIndex === this.slideCount - 1) {
+        this.ended();
+        return;
+      }
+    }
+    const next = action === 'jump' ? slideIndex : this.slideIndex + (action === 'previous' ? -1 : 1);
+    if (!['jump', 'previous', 'next', 'advance'].includes(action)) throw httpError('Unknown slide control.', 400);
+    if (!Number.isSafeInteger(next) || next < 0 || next >= this.slideCount || next === this.slideIndex) return;
+    this.slideIndex = next;
+    this.slideRevision += 1;
+    this.changed();
+  }
+
   transport(action, extra = {}) {
     if (this.blackoutActive && (action === 'tick' || action === 'ended')) return;
+    if (!this.holdClock && ['pause', 'resume', 'toggle'].includes(action) &&
+        this.find(this.nowPlayingId)?.item.kind === 'slides') {
+      const enabled = action === 'toggle' ? this.paused || !this.slideAutoAdvance : action === 'resume';
+      this.setSlideAutoAdvance(enabled);
+      return;
+    }
     if (action === 'pause') {
       this.paused = true;
       this.changed();
@@ -1208,7 +1320,10 @@ export class Library extends EventEmitter {
       if (Number.isFinite(Number(extra.duration))) this.duration = Math.max(0, Number(extra.duration));
       const nextSlide = Number(extra.slideIndex);
       const slideChanged = Number.isFinite(nextSlide) && Math.max(0, nextSlide) !== this.slideIndex;
-      if (slideChanged) this.slideIndex = Math.max(0, nextSlide);
+      if (slideChanged) {
+        this.slideIndex = Math.max(0, nextSlide);
+        this.slideRevision += 1;
+      }
       if (!this.paused && !this.holdClock) {
         const limit = this.find(this.nowPlayingId)?.item.playSeconds;
         if (limit && this.position >= limit) {
@@ -1354,6 +1469,9 @@ export class Library extends EventEmitter {
       position: this.position,
       duration: this.duration,
       slideIndex: this.slideIndex,
+      slideCount: this.slideCountFor === this.nowPlayingId ? this.slideCount : 0,
+      slideAutoAdvance: this.slideAutoAdvance,
+      slideRevision: this.slideRevision,
       seekNonce: this.seekNonce,
       seekTo: this.seekTo,
       playNonce: this.playNonce,
